@@ -124,13 +124,13 @@ The format borrows from existing conformance suites: strict expected failures fr
 | `server.accounts`, `server.sessions` | Account creation, sign-in, refresh, sign-out, describeServer. |
 | `server.identity` | Service-auth tokens, checked against the DID's key, and handle resolution and changes. |
 | `server.lifecycle` | App passwords, checkAccountStatus, deactivation and activation. |
-| `server.email` | Email confirmation, password reset, email change, account deletion and PLC operation signing, each with the emailed code and with a wrong one. |
+| `server.email` | Email confirmation, password reset, email change, account deletion and PLC operation signing, each with the emailed code and with a wrong one. Email sign-in codes. |
 | `repo.records`, `repo.writes`, `repo.blobs` | Record reads and writes, applyWrites, swaps, validation, blobs. |
 | `sync.repo` | getRepo CARs and getRecord proofs, verified with `@atproto/repo`, plus getBlocks, getLatestCommit, getRepoStatus, listRepos. |
 | `sync.firehose` | subscribeRepos events after account creation, writes, applyWrites and takedowns, signed commits, the since chain, cursor replay, FutureCursor. |
 | `admin.accounts`, `admin.moderation`, `admin.invites` | Admin account changes, repo, record and blob takedowns, invite codes. |
 
-| `migration.account` | Moving an account in from another PDS and out to one, in the order [PDS MOOver](https://pdsmoover.com) uses: service auth, createAccount with the existing DID, a new session, importRepo, every blob from listBlobs with a listMissingBlobs catch-up, preferences, the PLC update with the user's own rotation key first, activate and deactivate. Then a write on the new PDS, verified against the DID's new key. An interrupted move that resumes and catches the repo up with `getRepo` since the new PDS's revision. Refusals of createAccount without service auth or with a token for another method or service. |
+| `migration.account` | Moving an account in from another PDS and out to one, in the order [PDS MOOver](https://pdsmoover.com) uses: service auth, createAccount with the existing DID, a new session, importRepo, every blob from listBlobs with a listMissingBlobs catch-up, preferences, the PLC update with the user's own rotation key first, activate and deactivate. Then a write on the new PDS, verified against the DID's new key. An interrupted move that resumes and catches the repo up with `getRepo` since the new PDS's revision. A move back to a PDS the account left, listMissingBlobs paging, a deactivated account serving blobs to its owner, describeRepo of a taken-down repo, and rotation key changes that keep the rest of the identity or drop the PDS's key. Refusals of a wrong password on a half-moved account, and of createAccount without service auth or with a token for another method or service. |
 
 OAuth is not covered yet.
 
