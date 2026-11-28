@@ -12,7 +12,11 @@ const PATTERNS: [category: string, re: RegExp][] = [
 
 const TID = /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/
 /** Keys whose values are random per server: tokens, codes and revisions. */
-const OPAQUE_KEYS = new Set(['rev', 'code', 'token', 'password', 'nonce', 'cursor'])
+const OPAQUE_KEYS = new Set(['rev', 'since', 'code', 'token', 'password', 'nonce', 'cursor'])
+/** Keys that share a placeholder series, so a commit's since lines up with the rev it names. */
+const CATEGORY: Record<string, string> = { since: 'rev' }
+/** Number-valued keys that are per server, such as firehose sequence numbers. */
+const OPAQUE_NUMBERS = new Set(['seq'])
 /** Keys whose values only say when something happened. */
 const TIME_KEYS = new Set(['createdAt', 'indexedAt', 'updatedAt', 'time'])
 
@@ -42,7 +46,7 @@ export class Normalizer {
     }
     if (key === 'rkey' || (key && OPAQUE_KEYS.has(key) && !value.startsWith('<'))) {
       if (key === 'rkey' && !TID.test(value)) return value
-      return this.number(key === 'rkey' ? 'tid' : key, value)
+      return this.number(key === 'rkey' ? 'tid' : (CATEGORY[key] ?? key), value)
     }
     if (value.startsWith('at://')) return this.atUri(value)
     let out = value
@@ -61,6 +65,7 @@ export class Normalizer {
 
   value(v: unknown, key?: string): unknown {
     if (typeof v === 'string') return this.string(v, key)
+    if (typeof v === 'number' && key && OPAQUE_NUMBERS.has(key)) return this.number(key, String(v))
     if (Array.isArray(v)) return v.map((item) => this.value(item, key))
     if (v && typeof v === 'object') {
       const out: Record<string, unknown> = {}

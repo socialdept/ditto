@@ -43,3 +43,14 @@ export function checkResponse(res: Response): LexiconProblem | undefined {
   }
   return undefined
 }
+
+/** Checks a firehose message body against subscribeRepos's message union. */
+export function checkFrame(t: string | undefined, body: Record<string, unknown>): LexiconProblem | undefined {
+  if (!t) return { kind: 'output', detail: 'The frame has no message type.' }
+  try {
+    lexicons.assertValidXrpcMessage('com.atproto.sync.subscribeRepos', { $type: `com.atproto.sync.subscribeRepos${t}`, ...body })
+  } catch (err) {
+    return { kind: 'output', detail: (err as Error).message }
+  }
+  return undefined
+}

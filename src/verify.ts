@@ -1,7 +1,8 @@
 // Checks a PDS's sync output with the reference implementation's own repo code.
 
 import { parseCid } from '@atproto/lex-data'
-import { readCar, verifyProofs, verifyRepoCar } from '@atproto/repo'
+import { decode } from '@atproto/lex-cbor'
+import { readCar, verifyCommitSig, verifyProofs, verifyRepoCar, type Commit } from '@atproto/repo'
 
 export type VerifiedRepo = { ok: true; rev: string; records: string[] } | { ok: false; error: string }
 
@@ -41,5 +42,27 @@ export async function carBlocks(car: Uint8Array | undefined) {
     return { roots: roots.map(String), cids }
   } catch {
     return undefined
+  }
+}
+
+/**
+ * Checks a firehose #commit body: the commit block is in its CAR, signed by the DID's key, for this repo and rev, and
+ * every created or updated record's block is there too.
+ */
+export async function verifyCommitFrame(body: Record<string, any>, signingKey: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const { blocks } = await readCar(body.blocks)
+    const bytes = blocks.get(body.commit)
+    if (!bytes) return { ok: false, error: 'The commit block is not in the frame.' }
+    const commit = decode(bytes) as unknown as Commit
+    if (commit.did !== body.repo) return { ok: false, error: `The commit is for ${commit.did}, the frame says ${body.repo}.` }
+    if (commit.rev !== body.rev) return { ok: false, error: `The commit's rev is ${commit.rev}, the frame says ${body.rev}.` }
+    if (!(await verifyCommitSig(commit, signingKey))) return { ok: false, error: "The commit's signature does not verify." }
+    for (const op of body.ops ?? []) {
+      if ((op.action === 'create' || op.action === 'update') && !blocks.has(op.cid)) return { ok: false, error: `The block for ${op.path} is not in the frame.` }
+    }
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: (err as Error).message }
   }
 }

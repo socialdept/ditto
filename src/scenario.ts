@@ -1,7 +1,10 @@
 // Scenarios and the context they run with. A scenario states what the protocol expects. It runs against the
 // reference first: if the reference disagrees with the scenario, the scenario is wrong, not the reference.
 
-import { checkResponse, type LexiconProblem } from './lexicon.ts'
+import { lexToJson } from '@atproto/lexicon'
+import { readCar } from '@atproto/repo'
+import { Subscription, type Frame } from './firehose.ts'
+import { checkFrame, checkResponse, type LexiconProblem } from './lexicon.ts'
 import type { Target } from './targets.ts'
 import { Xrpc, type CallOptions, type Response } from './xrpc.ts'
 
@@ -54,6 +57,7 @@ type StepOptions = CallOptions & { label?: string; ignore?: string[]; setup?: bo
 
 export class Context {
   readonly calls: Call[] = []
+  private subscriptions: Subscription[] = []
   private xrpc: Xrpc
 
   /**
@@ -107,6 +111,47 @@ export class Context {
     const key = data.verificationMethods?.atproto
     if (!key) throw new ExpectationFailed(`${did} has no atproto signing key in the PLC directory.`)
     return key
+  }
+
+  // Firehose
+
+  /** Opens subscribeRepos on this target, live from now or from a cursor. Closed when the scenario ends. */
+  async subscribe(cursor?: number): Promise<Subscription> {
+    const sub = await Subscription.open(this.target.url, cursor)
+    this.subscriptions.push(sub)
+    return sub
+  }
+
+  /** Adds frames to the transcript, one entry each, so the order, types and bodies are compared with the reference. */
+  async recordFrames(label: string, frames: Frame[]) {
+    for (const f of frames) {
+      const body = { ...f.body }
+      // The CAR is compared by what it holds, not its bytes, which differ by block order.
+      if (body.blocks instanceof Uint8Array) {
+        const { blocks } = await readCar(body.blocks).catch(() => ({ blocks: undefined }))
+        const cids: string[] = []
+        blocks?.forEach((_: unknown, cid: { toString(): string }) => cids.push(cid.toString()))
+        body.blocks = { count: cids.length }
+      }
+      const error = f.op === 1 ? undefined : String(f.body.error ?? 'Error')
+      this.calls.push({
+        nsid: 'com.atproto.sync.subscribeRepos',
+        kind: 'query',
+        status: f.op === 1 ? 200 : 400,
+        contentType: 'application/vnd.ipld.dag-cbor',
+        body: f.op === 1 ? { $type: f.t, ...(lexToJson(body as never) as object) } : undefined,
+        error,
+        message: f.op === 1 ? undefined : f.body.message,
+        headers: {},
+        ms: 0,
+        label: `${label} ${f.t ?? error}`,
+        lexicon: f.op === 1 ? checkFrame(f.t, f.body) : undefined,
+      })
+    }
+  }
+
+  close() {
+    for (const s of this.subscriptions) s.close()
   }
 
   admin(): CallOptions['auth'] {

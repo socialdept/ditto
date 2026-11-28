@@ -52,6 +52,8 @@ async function runOne(scenario: Scenario, target: Target, tag: string): Promise<
   } catch (err) {
     outcome = err instanceof ExpectationFailed ? 'failed' : 'crashed'
     reason = err instanceof Error ? err.message : String(err)
+  } finally {
+    t.close()
   }
   const host = new URL(target.url).host
   const normalizer = new Normalizer({
