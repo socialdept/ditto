@@ -58,7 +58,7 @@ bun src/cli.ts run --targets targets.json
 
 ### An Atmosfera sandbox
 
-With [Atmosfera](https://github.com/socialdept/atmosfera), which runs local AT Protocol networks:
+With Atmosfera, a tool that runs local AT Protocol networks as sandboxes:
 
 ```sh
 bun src/cli.ts run --atmos bench
