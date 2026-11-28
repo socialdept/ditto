@@ -7,10 +7,12 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { atmosTargets } from './atmos.ts'
 import { baseline, loadExpectations, scenarioMatches, type Expectation } from './expectations.ts'
+import { junit } from './junit.ts'
 import { details, line, summary, unused } from './report.ts'
 import { run, type ScenarioResult } from './runner.ts'
 import type { Scenario, Suite } from './scenario.ts'
 import { loadTargets, pick, type TargetsFile } from './targets.ts'
+import { timings } from './timings.ts'
 
 const root = join(dirname(import.meta.path), '..')
 const BUN_IMAGE = 'oven/bun:1.3.14-alpine'
@@ -34,6 +36,8 @@ Options:
   --kind <happy|sad>             Only happy or only sad paths
   --concurrency <n>              Scenarios run at once (default 4)
   --json <file>                  Write the full results, every call included, to this file
+  --junit <file>                 Write JUnit XML for CI, one test case per scenario and candidate
+  --timings                      Show response times per method, reference against each candidate
   --verbose                      Show notes, accepted differences and known failures as well`
 
 const { values, positionals } = parseArgs({
@@ -50,6 +54,8 @@ const { values, positionals } = parseArgs({
     kind: { type: 'string' },
     concurrency: { type: 'string' },
     json: { type: 'string' },
+    junit: { type: 'string' },
+    timings: { type: 'boolean' },
     verbose: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
@@ -87,6 +93,14 @@ async function inNetwork(network: string, targets: TargetsFile): Promise<number>
   const drop = new Set(['--atmos', '--expectations', '--write-expectations'])
   const args = Bun.argv.slice(2).filter((a, i, all) => !drop.has(a) && !drop.has(all[i - 1]!) && ![...drop].some((d) => a.startsWith(`${d}=`)))
   if (values['write-expectations']) args.push('--json', HANDOFF)
+  // The container sees the repo at /ditto, so output files must be inside it.
+  for (const flag of ['--json', '--junit']) {
+    const i = args.indexOf(flag)
+    if (i < 0 || args[i + 1] === HANDOFF) continue
+    const path = resolve(args[i + 1]!)
+    if (!path.startsWith(`${root}/`)) throw new Error(`With --atmos, ${flag} must name a file inside ${root}.`)
+    args[i + 1] = relative(root, path)
+  }
   const tty = process.stdout.isTTY
   const proc = Bun.spawn(
     ['docker', 'run', '--rm', '-i', ...(tty ? ['-t'] : []), '--network', network, '-v', `${root}:/ditto`, '-w', '/ditto', '-e', 'DITTO_TARGETS', '-e', `NO_COLOR=${tty ? '' : '1'}`, BUN_IMAGE, 'bun', 'src/cli.ts', ...args],
@@ -189,6 +203,12 @@ async function main(): Promise<number> {
     await Bun.write(values.json, JSON.stringify({ reference: reference.name, candidates: candidates.map((c) => c.name), results }, null, 2))
     if (values.json !== HANDOFF) console.log(`\nResults written to ${shown(resolve(values.json))}`)
   }
+  if (values.junit) {
+    await mkdir(dirname(resolve(values.junit)), { recursive: true })
+    await Bun.write(values.junit, junit(results, candidates.map((c) => c.name)))
+    console.log(`JUnit written to ${shown(resolve(values.junit))}`)
+  }
+  if (values.timings) console.log(`\n${timings(results, reference.name, candidates.map((c) => c.name))}`)
   if (values['write-expectations']) await writeBaseline(results, targets)
 
   const failed = results.some((r) => r.broken || r.candidates.some((c) => c.verdict === 'fail' || c.verdict === 'xpass'))
