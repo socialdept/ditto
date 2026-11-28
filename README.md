@@ -18,21 +18,53 @@ Responses are checked with the lexicons and libraries the reference implementati
 
 ## Running it
 
-ditto needs Bun. Install the dependencies with `bun install`.
+ditto needs Bun and Docker. Install the dependencies with `bun install`.
 
-Against an [Atmosfera](https://github.com/socialdept/atmosfera) sandbox, which runs every PDS on one Docker network:
+### `ditto ci`: a throwaway network
+
+```sh
+bun src/cli.ts ci cocoon --image my-pds-build --junit reports/ditto.xml
+```
+
+This starts a network of its own: the reference PDS, a second reference PDS as the [partner](#the-partner-pds), a PLC directory, a [Mailpit](https://mailpit.axllent.org) mail catcher and the candidate. It waits until every service is healthy, runs the scenarios in a container on that network, and removes it all, containers, volumes and network, however the run ends. Each run has its own project name and fresh secrets, keeps no data and publishes no ports, so runs never clash. A failed run writes every service's log to `reports/<project>.log`.
+
+The candidate is a built-in name (`cocoon`) or the path of a compose file that adds one service named `candidate`, listening on `:3000`. [`ci/candidates/cocoon.yml`](ci/candidates/cocoon.yml) is the example to copy. Labels on the service say the rest:
+
+| Label | Meaning |
+| --- | --- |
+| `ditto.handle-domain` | The domain new handles go under. Required. |
+| `ditto.name` | The candidate's name in the report. Default: the file's name. |
+| `ditto.expectations` | Where the image keeps its `.ditto.yml`. Default `/.ditto.yml`. |
+
+The candidate gets the admin password from `DITTO_ADMIN_PASSWORD`, the PLC directory at `http://plc:2582` and SMTP at `mailpit:1025`. Everything speaks plain HTTP by container name.
+
+| Option | Meaning |
+| --- | --- |
+| `--image <image>` | The candidate image to test, such as a fork's build. Sets `DITTO_CANDIDATE_IMAGE` for the compose file. |
+| `--logs <file>` | Where a failed run writes the service logs. |
+| `--keep` | Leave the network running after the run, to look into it. |
+
+[`ci/github-actions.example.yml`](ci/github-actions.example.yml) runs it on every push of a PDS repo.
+
+### PDSes you already run
+
+Write a targets file (see `targets.example.json`) naming each PDS's URL, handle domain and admin password, then:
+
+```sh
+bun src/cli.ts run --targets targets.json
+```
+
+`reference` names the target whose answers count as correct, and `partner` a second reference PDS for migration. A target's `mail` is the API base URL of the mail catcher it sends to, and `mailKind` says which kind it is: `mailpit` (the default), `mailhog`, or `atmosfera`. Without `mail`, the scenarios that read an emailed code are skipped. `plc` is the PLC directory, needed by the identity and migration checks.
+
+### An Atmosfera sandbox
+
+With [Atmosfera](https://github.com/socialdept/atmosfera), which runs local AT Protocol networks:
 
 ```sh
 bun src/cli.ts run --atmos bench
 ```
 
-This reads the sandbox's PDSes and admin password, then runs ditto again in a container on the sandbox's network, where each PDS answers at `http://<name>:3000`. The reference is the sandbox's first reference PDS, and every other PDS is a candidate.
-
-Against any PDSes ditto can reach, write a targets file (see `targets.example.json`):
-
-```sh
-bun src/cli.ts run --targets targets.json
-```
+This reads the sandbox's PDSes and admin password, then runs ditto again in a container on the sandbox's network, where each PDS answers at `http://<name>:3000`. The reference is the sandbox's first reference PDS, a second reference PDS is the partner, and every other PDS is a candidate. Migration needs the partner's `preferences` setting on.
 
 Options:
 
@@ -47,7 +79,7 @@ Options:
 | `--timings` | Show each method's median and 95th percentile response time, reference against each candidate. |
 | `--verbose` | Show notes as well as drift and failures. |
 
-With `--atmos`, files given to `--json` and `--junit` must be inside the ditto folder, which the container mounts.
+With `ci` and `--atmos`, files given to `--json` and `--junit` must be inside the ditto folder, which the run's container mounts.
 
 `bun src/cli.ts list` lists the scenarios. The run exits with 1 when any candidate fails or any scenario disagrees with the reference.
 
@@ -63,7 +95,7 @@ COPY .ditto.yml /.ditto.yml
 LABEL ditto.expectations=/.ditto.yml
 ```
 
-With `--atmos`, ditto finds each candidate's running container and reads the file from it. It looks at the path in the `ditto.expectations` label, or at `/.ditto.yml` when there is no label. A label that names a missing file is an error.
+With `ci` and `--atmos`, ditto finds the candidate's running container and reads the file from it. It looks at the path in the `ditto.expectations` label, or at `/.ditto.yml` when there is no label. A label that names a missing file is an error.
 
 `--expectations <file>` takes the file from disk instead, which is handy while editing it. Use `--expectations <name>=<file>` when there is more than one candidate. A targets file can also give `expectations` on the target, as a path relative to the targets file. The run's first lines say where each candidate's expectations came from.
 
@@ -169,8 +201,8 @@ export default suite('server.sessions', [
 - Pass `ignore: ['contact']` on a call for body paths that may differ by configuration.
 - `setup: true` on a call compares only its status and error. `quiet: true` leaves it out of the comparison, for calls whose number depends on the server's data, such as paging to the end of listRepos.
 - `t.signingKey(did)` reads the DID's key from the PLC directory. Mark such a scenario with `{ needs: ['plc'] }`.
-- `t.mailMark(address)` before a request and `t.mailCode(address, mark, /subject/)` after it read the emailed code from the sandbox's mail service, waiting up to 60 s. Codes are found with the candidate's `mail.codes`, or the reference format. Mark such a scenario with `{ needs: ['mail'] }`.
-- `t.partner` is the partner PDS's context, for scenarios marked `{ needs: ['partner'] }`. See [The partner PDS](#the-partner-pds). Each target's addresses use their own domain, `<target>.ditto.test`, so targets can share a mail catcher.
+- `t.mailMark(address)` before a request and `t.mailCode(address, mark, /subject/)` after it read the emailed code from the sandbox's mail service, waiting up to 60 s. Codes are found with the candidate's `mail.codes`, or the reference format. Mark such a scenario with `{ needs: ['mail'] }`. Each target's addresses use their own domain, `<target>.ditto-mail.test`, so targets can share a mail catcher.
+- `t.partner` is the partner PDS's context, for scenarios marked `{ needs: ['partner'] }`. See [The partner PDS](#the-partner-pds).
 - `t.subscribe(cursor?)` opens subscribeRepos, and `t.recordFrames(label, frames)` adds frames to the comparison, one entry each. Subscriptions close when the scenario ends.
 - `{ quirk: '...' }` on a scenario records a known bug in the reference. Expectations still judge every target, and differences from the reference become notes.
 

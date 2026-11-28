@@ -1,7 +1,34 @@
 {
   "reference": "ref",
+  "partner": "partner",
   "targets": [
-    { "name": "ref", "url": "http://ref:3000", "handleDomain": "bench.test", "adminPassword": "change-me" },
-    { "name": "cocoon", "url": "http://cocoon:3000", "handleDomain": "cocoon.bench.test", "adminPassword": "change-me", "expectations": "../cocoon/.ditto.yml" }
+    {
+      "name": "ref",
+      "url": "http://ref:3000",
+      "handleDomain": "ref.example.test",
+      "adminPassword": "change-me",
+      "plc": "http://plc:2582",
+      "mail": "http://mailpit:8025",
+      "mailKind": "mailpit"
+    },
+    {
+      "name": "partner",
+      "url": "http://partner:3000",
+      "handleDomain": "partner.example.test",
+      "adminPassword": "change-me",
+      "plc": "http://plc:2582",
+      "mail": "http://mailpit:8025",
+      "mailKind": "mailpit"
+    },
+    {
+      "name": "cocoon",
+      "url": "http://cocoon:3000",
+      "handleDomain": "cocoon.example.test",
+      "adminPassword": "change-me",
+      "plc": "http://plc:2582",
+      "mail": "http://mailpit:8025",
+      "mailKind": "mailpit",
+      "expectations": "../cocoon/.ditto.yml"
+    }
   ]
 }
