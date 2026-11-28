@@ -161,7 +161,11 @@ async function main(): Promise<number> {
     return 1
   }
 
-  console.log(`Reference ${reference.name} (${reference.url}), candidates ${candidates.map((c) => `${c.name} (${c.url})`).join(', ')}\n`)
+  console.log(`Reference ${reference.name} (${reference.url}), candidates ${candidates.map((c) => `${c.name} (${c.url})`).join(', ')}`)
+  for (const c of candidates) {
+    if (c.expectationSet) console.log(`Expectations for ${c.name} from ${c.expectationSet.source}, ${c.expectationSet.expectations.length} entries`)
+  }
+  console.log('')
   const { results, used } = await run(scenarios, reference, candidates, {
     concurrency: Number(values.concurrency ?? 4),
     onResult: (r) => console.log(line(r)),

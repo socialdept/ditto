@@ -49,7 +49,19 @@ Options:
 
 ## Known results: `.ditto.yml`
 
-A PDS records what it knows about itself in a `.ditto.yml` in its own repo: failures it has not fixed yet, differences it makes on purpose, and scenarios it does not implement. Pass it with `--expectations <file>`, or `--expectations <name>=<file>` when there is more than one candidate, or as `expectations` on the target in a targets file.
+A PDS records what it knows about itself in a `.ditto.yml` in its own repo: failures it has not fixed yet, differences it makes on purpose, and scenarios it does not implement.
+
+The image carries it, so the expectations always match the build being tested. Copy it in from the Dockerfile:
+
+```dockerfile
+COPY .ditto.yml /.ditto.yml
+# Only needed for another path:
+LABEL ditto.expectations=/.ditto.yml
+```
+
+With `--atmos`, ditto finds each candidate's running container and reads the file from it. It looks at the path in the `ditto.expectations` label, or at `/.ditto.yml` when there is no label. A label that names a missing file is an error.
+
+`--expectations <file>` takes the file from disk instead, which is handy while editing it. Use `--expectations <name>=<file>` when there is more than one candidate. A targets file can also give `expectations` on the target, as a path relative to the targets file. The run's first lines say where each candidate's expectations came from.
 
 ```yaml
 expectations:
