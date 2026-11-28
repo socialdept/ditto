@@ -1,5 +1,6 @@
 import { dirname, resolve } from 'node:path'
 import { loadExpectations, type ExpectationSet } from './expectations.ts'
+import { MAIL_KINDS, type MailKind } from './mail.ts'
 
 // A target is one running PDS. A targets file names them and says which one is the reference.
 
@@ -15,8 +16,10 @@ export type Target = {
   plc?: string
   /** The host the PDS names itself by, in its DID document and PLC entries, when it differs from the url's. */
   publicHost?: string
-  /** An Atmosfera mail service (GET /mail/codes?to=), for flows that email a code. */
+  /** The mail catcher this PDS sends to, for flows that email a code. Its API's base URL. */
   mail?: string
+  /** What kind of catcher `mail` is: mailpit (the default), mailhog, or atmosfera, an Atmosfera sandbox's mail service. */
+  mailKind?: MailKind
   /** Path to the candidate's .ditto.yml, relative to the targets file. */
   expectations?: string
   /** The parsed expectations, filled in when the targets are loaded. */
@@ -42,6 +45,7 @@ export async function loadTargets(path: string): Promise<TargetsFile> {
     if (!t.name || !t.url || !t.handleDomain) throw new Error(`Target ${JSON.stringify(t)} needs name, url and handleDomain.`)
     t.url = t.url.replace(/\/+$/, '')
     t.handleDomain = t.handleDomain.replace(/^\./, '')
+    if (t.mailKind && !MAIL_KINDS.includes(t.mailKind)) throw new Error(`Target ${t.name} has mailKind "${t.mailKind}". Use ${MAIL_KINDS.join(', ')}.`)
     if (t.expectations) t.expectationSet = await loadExpectations(resolve(dirname(path), t.expectations))
   }
   if (!data.targets.some((t) => t.name === data.reference)) {

@@ -3,6 +3,7 @@
 
 import { lexToJson } from '@atproto/lexicon'
 import { DEFAULT_CODES } from './expectations.ts'
+import { messages } from './mail.ts'
 import { readCar } from '@atproto/repo'
 import { Subscription, type Frame } from './firehose.ts'
 import { checkFrame, checkResponse, type LexiconProblem } from './lexicon.ts'
@@ -14,7 +15,7 @@ export type Kind = 'happy' | 'sad'
 export const ownerSuffix = (target: string) => `-${(BigInt(Bun.hash(target)) % 1296n).toString(36).padStart(2, '0')}`
 
 /** The domain of a target's test addresses. */
-export const emailDomain = (target: string) => `${target}.ditto.test`
+export const emailDomain = (target: string) => `${target}.ditto-mail.test`
 
 export type Need = 'admin' | 'plc' | 'mail' | 'partner'
 
@@ -130,7 +131,6 @@ export class Context {
     return call
   }
 
-  /** The DID's atproto signing key from the PLC directory, as a did:key. Not recorded: it is not a call to the PDS. */
   /** The ids of the codes already sent to an address, so mailCode() takes only a newer one. Call before the request. */
   async mailMark(address: string): Promise<Set<string>> {
     return new Set((await this.codes(address)).map((c) => c.id))
@@ -159,17 +159,18 @@ export class Context {
    * default, or the patterns in the candidate's .ditto.yml under mail.codes.
    */
   private async codes(address: string): Promise<{ id: string; code: string; subject: string }[]> {
-    if (!this.target.mail) throw new ExpectationFailed(`${this.target.name} has no mail service configured.`)
-    const res = await fetch(`${this.target.mail}/mail/messages?to=${encodeURIComponent(address)}`)
-    if (!res.ok) throw new ExpectationFailed(`The mail service answered ${res.status}.`)
+    if (!this.target.mail) throw new ExpectationFailed(`${this.target.name} has no mail catcher configured.`)
     const patterns = (this.target.expectationSet?.codes ?? DEFAULT_CODES).map((p) => new RegExp(p))
-    const { messages } = (await res.json()) as { messages: { id: string; subject: string; text: string }[] }
-    return messages.flatMap((m) => {
+    const list = await messages(this.target.mailKind ?? 'mailpit', this.target.mail, address).catch((err: Error) => {
+      throw new ExpectationFailed(err.message)
+    })
+    return list.flatMap((m) => {
       const code = patterns.map((p) => m.text.match(p)?.[0]).find(Boolean)
       return code ? [{ id: m.id, code, subject: m.subject }] : []
     })
   }
 
+  /** The DID's atproto signing key from the PLC directory, as a did:key. Not recorded: it is not a call to the PDS. */
   async signingKey(did: string): Promise<string> {
     const key = (await this.plcData(did)).verificationMethods?.atproto
     if (!key) throw new ExpectationFailed(`${did} has no atproto signing key in the PLC directory.`)
