@@ -47,6 +47,52 @@ Options:
 
 `bun src/cli.ts list` lists the scenarios. The run exits with 1 when any candidate fails or any scenario disagrees with the reference.
 
+## Known results: `.ditto.yml`
+
+A PDS records what it knows about itself in a `.ditto.yml` in its own repo: failures it has not fixed yet, differences it makes on purpose, and scenarios it does not implement. Pass it with `--expectations <file>`, or `--expectations <name>=<file>` when there is more than one candidate, or as `expectations` on the target in a targets file.
+
+```yaml
+expectations:
+  # Known failure, to be fixed. Narrowed to the call that fails, so any other failure still shows.
+  - scenario: repo.records.create-record-refuses-a-post-that-fails-its-lexicon
+    status: fail
+    reason: Record validation is not built yet.
+    bug: https://github.com/example/pds/issues/12
+    match:
+      label: com.atproto.repo.createRecord
+
+  # Deliberate difference. Only the findings that match are forgiven.
+  - scenario: server.*
+    status: differs
+    reason: The missing-token error is named Unauthorized on purpose.
+    match:
+      - detail: "Error Unauthorized, reference AuthMissing."
+      - detail: "Lexicon: Unauthorized is not declared*"
+
+  # Not implemented. Not run.
+  - scenario: repo.blobs.*
+    status: skip
+    reason: Blob storage is tested in its own suite.
+```
+
+- `scenario` is an id from `ditto list`, or a prefix ending in `*`.
+- `status` is `fail`, `differs` or `skip`, and every entry needs a `reason`. `bug` is optional.
+- `match` narrows an entry to findings whose `label` (the step), `path` (the body path, `[]` for any index) and `detail` (the finding's text) match. Patterns are whole strings with `*` as a wildcard. A list matches any of its items.
+
+How entries change the result:
+
+| Status | Scenario fails | Scenario passes |
+| --- | --- | --- |
+| `fail` | `xfail`, the run stays green | `xpass`, the run fails until the entry is removed |
+| `differs` | matching findings become notes, and the rest still count | the entry is listed as doing nothing |
+| `skip` | not run | not run |
+
+A `fail` entry with a `match` only covers failures it matches. A scenario that fails some other way still fails. Entries that name no scenario, and entries that did nothing in a run, are listed after the results, so the file does not go stale.
+
+`--write-expectations <file>` adds a `fail` entry for every scenario the candidate fails or drifts on, keeping every entry already there. It is a starting point: replace each generated reason with the real one.
+
+The format borrows from existing conformance suites: strict expected failures from pytest's `xfail(strict=True)`, a required reason and trailing wildcards from Chromium's TestExpectations, per-finding granularity from the web-platform-tests expectation metadata, and skipping unimplemented cases from Autobahn's `exclude-cases`.
+
 ## Writing scenarios
 
 Suites live in `suites/`, one file per area, each exporting a `suite`:

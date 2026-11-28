@@ -1,3 +1,6 @@
+import { dirname, resolve } from 'node:path'
+import { loadExpectations, type ExpectationSet } from './expectations.ts'
+
 // A target is one running PDS. A targets file names them and says which one is the reference.
 
 export type Target = {
@@ -8,6 +11,10 @@ export type Target = {
   handleDomain: string
   /** Admin password for com.atproto.admin.* calls, when the target has one. */
   adminPassword?: string
+  /** Path to the candidate's .ditto.yml, relative to the targets file. */
+  expectations?: string
+  /** The parsed expectations, filled in when the targets are loaded. */
+  expectationSet?: ExpectationSet
 }
 
 export type TargetsFile = {
@@ -24,6 +31,7 @@ export async function loadTargets(path: string): Promise<TargetsFile> {
     if (!t.name || !t.url || !t.handleDomain) throw new Error(`Target ${JSON.stringify(t)} needs name, url and handleDomain.`)
     t.url = t.url.replace(/\/+$/, '')
     t.handleDomain = t.handleDomain.replace(/^\./, '')
+    if (t.expectations) t.expectationSet = await loadExpectations(resolve(dirname(path), t.expectations))
   }
   if (!data.targets.some((t) => t.name === data.reference)) {
     throw new Error(`The reference "${data.reference}" is not one of the targets.`)

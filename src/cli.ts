@@ -2,34 +2,39 @@
 // ditto runs the same scenarios against the reference PDS and other PDSes, and reports where they differ.
 
 import { Glob } from 'bun'
-import { mkdir } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { mkdir, rm } from 'node:fs/promises'
+import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { atmosTargets } from './atmos.ts'
-import { details, line, summary } from './report.ts'
-import { run } from './runner.ts'
+import { baseline, loadExpectations, scenarioMatches, type Expectation } from './expectations.ts'
+import { details, line, summary, unused } from './report.ts'
+import { run, type ScenarioResult } from './runner.ts'
 import type { Scenario, Suite } from './scenario.ts'
 import { loadTargets, pick, type TargetsFile } from './targets.ts'
 
 const root = join(dirname(import.meta.path), '..')
 const BUN_IMAGE = 'oven/bun:1.3.14-alpine'
+/** Where a run inside the container leaves its results for the host. */
+const HANDOFF = 'reports/.handoff.json'
 
 const usage = `Usage: ditto <command> [options]
 
 Commands:
   run     Run scenarios against the reference and every candidate
-  list    List the scenarios
+  list    List the scenarios and their ids
 
 Options:
-  --atmos <sandbox>     Take targets from an Atmosfera sandbox and run on its network
-  --targets <file>      Take targets from a JSON file
-  --candidate <name>    Compare only this candidate (repeatable)
-  --suite <prefix>      Only suites whose name starts with this, such as server.sessions
-  --grep <text>         Only scenarios whose title contains this
-  --kind <happy|sad>    Only happy or only sad paths
-  --concurrency <n>     Scenarios run at once (default 4)
-  --json <file>         Write the full results, every call included, to this file
-  --verbose             Show notes as well as drift and failures`
+  --atmos <sandbox>              Take targets from an Atmosfera sandbox and run on its network
+  --targets <file>               Take targets from a JSON file
+  --candidate <name>             Compare only this candidate (repeatable)
+  --expectations [name=]<file>   A candidate's .ditto.yml. The name can be left out when there is one candidate.
+  --write-expectations <file>    Add a fail entry for every scenario the candidate fails, keeping existing entries
+  --suite <prefix>               Only suites whose name starts with this, such as server.sessions
+  --grep <text>                  Only scenarios whose title contains this
+  --kind <happy|sad>             Only happy or only sad paths
+  --concurrency <n>              Scenarios run at once (default 4)
+  --json <file>                  Write the full results, every call included, to this file
+  --verbose                      Show notes, accepted differences and known failures as well`
 
 const { values, positionals } = parseArgs({
   args: Bun.argv.slice(2),
@@ -38,6 +43,8 @@ const { values, positionals } = parseArgs({
     atmos: { type: 'string' },
     targets: { type: 'string' },
     candidate: { type: 'string', multiple: true },
+    expectations: { type: 'string', multiple: true },
+    'write-expectations': { type: 'string' },
     suite: { type: 'string' },
     grep: { type: 'string' },
     kind: { type: 'string' },
@@ -48,25 +55,66 @@ const { values, positionals } = parseArgs({
   },
 })
 
-async function loadScenarios(): Promise<Scenario[]> {
+async function allScenarios(): Promise<Scenario[]> {
   const files = [...new Glob('suites/**/*.ts').scanSync({ cwd: root })].sort()
   const suites: Suite[] = []
   for (const f of files) suites.push((await import(join(root, f))).default as Suite)
-  return suites
-    .flatMap((s) => s.scenarios)
+  return suites.flatMap((s) => s.scenarios)
+}
+
+function selected(all: Scenario[]) {
+  return all
     .filter((s) => !values.suite || s.suite.startsWith(values.suite))
     .filter((s) => !values.grep || s.title.toLowerCase().includes(values.grep.toLowerCase()))
     .filter((s) => !values.kind || s.kind === values.kind)
 }
 
+/** Loads --expectations onto the candidates, on the host, so the files need not be inside the container. */
+async function attachExpectations(targets: TargetsFile) {
+  const candidates = targets.targets.filter((t) => t.name !== targets.reference && (!values.candidate?.length || values.candidate.includes(t.name)))
+  for (const arg of values.expectations ?? []) {
+    const eq = arg.indexOf('=')
+    const name = eq > 0 ? arg.slice(0, eq) : undefined
+    const path = eq > 0 ? arg.slice(eq + 1) : arg
+    const target = name ? candidates.find((c) => c.name === name) : candidates.length === 1 ? candidates[0] : undefined
+    if (!target) throw new Error(name ? `No candidate named "${name}".` : 'Name the candidate, as --expectations <name>=<file>, when there is more than one.')
+    target.expectationSet = await loadExpectations(resolve(path))
+  }
+}
+
 /** Runs this same command again in a container on the sandbox's network, where the PDSes are reachable by name. */
 async function inNetwork(network: string, targets: TargetsFile): Promise<number> {
-  const args = Bun.argv.slice(2).filter((a, i, all) => a !== '--atmos' && all[i - 1] !== '--atmos')
+  const drop = new Set(['--atmos', '--expectations', '--write-expectations'])
+  const args = Bun.argv.slice(2).filter((a, i, all) => !drop.has(a) && !drop.has(all[i - 1]!) && ![...drop].some((d) => a.startsWith(`${d}=`)))
+  if (values['write-expectations']) args.push('--json', HANDOFF)
+  const tty = process.stdout.isTTY
   const proc = Bun.spawn(
-    ['docker', 'run', '--rm', '-i', '--network', network, '-v', `${root}:/ditto`, '-w', '/ditto', '-e', 'DITTO_TARGETS', '-e', `NO_COLOR=${process.stdout.isTTY ? '' : '1'}`, ...(process.stdout.isTTY ? ['-t'] : []), BUN_IMAGE, 'bun', 'src/cli.ts', ...args],
+    ['docker', 'run', '--rm', '-i', ...(tty ? ['-t'] : []), '--network', network, '-v', `${root}:/ditto`, '-w', '/ditto', '-e', 'DITTO_TARGETS', '-e', `NO_COLOR=${tty ? '' : '1'}`, BUN_IMAGE, 'bun', 'src/cli.ts', ...args],
     { env: { ...process.env, DITTO_TARGETS: JSON.stringify(targets) }, stdio: ['inherit', 'inherit', 'inherit'] },
   )
-  return await proc.exited
+  const code = await proc.exited
+  if (values['write-expectations']) {
+    const handoff = join(root, HANDOFF)
+    const { results } = (await Bun.file(handoff).json()) as { results: ScenarioResult[] }
+    await rm(handoff, { force: true })
+    await writeBaseline(results, targets)
+  }
+  return code
+}
+
+/** A path relative to the working directory when it is inside it, absolute otherwise. */
+const shown = (path: string) => (relative(process.cwd(), path).startsWith('..') ? path : relative(process.cwd(), path))
+
+async function writeBaseline(results: ScenarioResult[], targets: TargetsFile) {
+  const path = resolve(values['write-expectations']!)
+  const names = [...new Set(results.flatMap((r) => r.candidates.map((c) => c.target)))]
+  if (names.length !== 1) throw new Error('--write-expectations needs exactly one candidate. Pick one with --candidate.')
+  const target = targets.targets.find((t) => t.name === names[0])
+  const failing = results.filter((r) => r.candidates.some((c) => c.verdict === 'fail' || c.verdict === 'drift')).map((r) => r.id)
+    .sort()
+  const existing = target?.expectationSet ?? (await Bun.file(path).exists() ? await loadExpectations(path) : undefined)
+  await Bun.write(path, baseline(existing, failing, new Date().toISOString().slice(0, 10)))
+  console.log(`\nExpectations for ${names[0]} written to ${shown(path)}`)
 }
 
 async function main(): Promise<number> {
@@ -76,9 +124,10 @@ async function main(): Promise<number> {
     return command || values.help ? 0 : 1
   }
 
-  const scenarios = await loadScenarios()
+  const all = await allScenarios()
+  const scenarios = selected(all)
   if (command === 'list') {
-    for (const s of scenarios) console.log(`${s.suite}  ${s.kind.padEnd(5)}  ${s.title}`)
+    for (const s of scenarios) console.log(`${s.kind.padEnd(5)}  ${s.id}`)
     console.log(`\n${scenarios.length} scenarios`)
     return 0
   }
@@ -90,11 +139,13 @@ async function main(): Promise<number> {
   let targets: TargetsFile
   if (values.atmos) {
     const { network, ...file } = await atmosTargets(values.atmos)
+    await attachExpectations(file)
     return inNetwork(network, file)
   } else if (process.env.DITTO_TARGETS) {
     targets = JSON.parse(process.env.DITTO_TARGETS)
   } else if (values.targets) {
     targets = await loadTargets(values.targets)
+    await attachExpectations(targets)
   } else {
     console.error('Name the targets with --atmos <sandbox> or --targets <file>.')
     return 1
@@ -111,20 +162,38 @@ async function main(): Promise<number> {
   }
 
   console.log(`Reference ${reference.name} (${reference.url}), candidates ${candidates.map((c) => `${c.name} (${c.url})`).join(', ')}\n`)
-  const results = await run(scenarios, reference, candidates, {
+  const { results, used } = await run(scenarios, reference, candidates, {
     concurrency: Number(values.concurrency ?? 4),
     onResult: (r) => console.log(line(r)),
   })
   console.log(details(results, !!values.verbose))
+
+  // An entry did nothing if it names no scenario at all, or names scenarios that ran without needing it.
+  const ranIds = scenarios.map((s) => s.id)
+  const idle = candidates.flatMap((c) =>
+    (c.expectationSet?.expectations ?? [])
+      .filter((e: Expectation) => !used.has(e))
+      .map((e: Expectation) => ({ target: c.name, entry: e, known: all.some((s) => scenarioMatches(e.scenario, s.id)), ran: ranIds.some((id) => scenarioMatches(e.scenario, id)) }))
+      .filter((x) => !x.known || x.ran),
+  )
+  const idleText = unused(idle)
+  if (idleText) console.log(idleText)
   console.log(summary(results))
 
   if (values.json) {
-    await mkdir(dirname(values.json), { recursive: true })
+    await mkdir(dirname(resolve(values.json)), { recursive: true })
     await Bun.write(values.json, JSON.stringify({ reference: reference.name, candidates: candidates.map((c) => c.name), results }, null, 2))
-    console.log(`\nResults written to ${relative(process.cwd(), values.json) || values.json}`)
+    if (values.json !== HANDOFF) console.log(`\nResults written to ${shown(resolve(values.json))}`)
   }
-  const failed = results.some((r) => r.broken || r.candidates.some((c) => c.verdict === 'fail'))
+  if (values['write-expectations']) await writeBaseline(results, targets)
+
+  const failed = results.some((r) => r.broken || r.candidates.some((c) => c.verdict === 'fail' || c.verdict === 'xpass'))
   return failed ? 1 : 0
 }
 
-process.exit(await main())
+try {
+  process.exit(await main())
+} catch (err) {
+  console.error((err as Error).message)
+  process.exit(1)
+}

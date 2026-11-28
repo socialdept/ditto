@@ -2,6 +2,6 @@
   "reference": "ref",
   "targets": [
     { "name": "ref", "url": "http://ref:3000", "handleDomain": "bench.test", "adminPassword": "change-me" },
-    { "name": "cocoon", "url": "http://cocoon:3000", "handleDomain": "cocoon.bench.test", "adminPassword": "change-me" }
+    { "name": "cocoon", "url": "http://cocoon:3000", "handleDomain": "cocoon.bench.test", "adminPassword": "change-me", "expectations": "../cocoon/.ditto.yml" }
   ]
 }

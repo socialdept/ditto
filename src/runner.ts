@@ -1,6 +1,7 @@
 // Runs scenarios on the reference and every candidate at once, then compares what each candidate answered.
 
 import { compare, type Entry, type Finding } from './compare.ts'
+import { entriesFor, findingMatches, type Expectation } from './expectations.ts'
 import { Normalizer } from './normalize.ts'
 import { Context, ExpectationFailed, type Call, type Scenario } from './scenario.ts'
 import type { Target } from './targets.ts'
@@ -14,9 +15,21 @@ export type TargetRun = {
   ms: number
 }
 
-export type Verdict = 'pass' | 'drift' | 'fail'
+/**
+ * pass, drift and fail come from the comparison. The rest come from the candidate's .ditto.yml:
+ * xfail failed as declared, xpass passed although declared to fail (fails the run), skip was not run.
+ */
+export type Verdict = 'pass' | 'drift' | 'fail' | 'xfail' | 'xpass' | 'skip'
+
+export type CandidateResult = TargetRun & {
+  verdict: Verdict
+  findings: (Finding & { accepted?: string })[]
+  /** The .ditto.yml entry that decided the verdict, when one did. */
+  expected?: Pick<Expectation, 'status' | 'reason' | 'bug'>
+}
 
 export type ScenarioResult = {
+  id: string
   suite: string
   title: string
   kind: Scenario['kind']
@@ -25,7 +38,7 @@ export type ScenarioResult = {
   /** The scenario's known reference quirk, and whether the reference still shows it. */
   quirk?: { text: string; seen: boolean }
   reference: TargetRun
-  candidates: (TargetRun & { verdict: Verdict; findings: Finding[] })[]
+  candidates: CandidateResult[]
   skipped?: string
 }
 
@@ -81,16 +94,52 @@ function judge(reference: TargetRun, candidate: TargetRun, quirk?: string) {
   if (candidate.outcome !== 'passed' && (reference.outcome === 'passed' || quirk)) {
     findings.unshift({ severity: 'fail', step: candidate.calls.length - 1, label: 'expectation', detail: candidate.reason ?? 'Failed.' })
   }
-  const verdict: Verdict = findings.some((f) => f.severity === 'fail') ? 'fail' : findings.some((f) => f.severity === 'drift') ? 'drift' : 'pass'
-  return { ...candidate, verdict, findings }
+  return { ...candidate, verdict: verdictOf(findings), findings }
 }
+
+function verdictOf(findings: Finding[]): Verdict {
+  return findings.some((f) => f.severity === 'fail') ? 'fail' : findings.some((f) => f.severity === 'drift') ? 'drift' : 'pass'
+}
+
+/** Applies a candidate's own expectations. Records which entries did something, so unused ones can be reported. */
+export function applyExpectations(result: CandidateResult, entries: Expectation[], used: Set<Expectation>): CandidateResult {
+  let findings = result.findings
+  for (const e of entries.filter((e) => e.status === 'differs')) {
+    findings = findings.map((f) => {
+      if (f.severity === 'note' || !findingMatches(e.match, f)) return f
+      used.add(e)
+      return { ...f, severity: 'note' as const, accepted: e.reason }
+    })
+  }
+  let verdict = verdictOf(findings)
+  const accepted = entries.find((e) => e.status === 'differs' && used.has(e))
+  let expected: CandidateResult['expected'] = verdict === 'pass' && accepted ? pickEntry(accepted) : undefined
+
+  const known = entries.find((e) => e.status === 'fail')
+  if (known) {
+    if (verdict === 'pass') {
+      verdict = 'xpass'
+      expected = pickEntry(known)
+      used.add(known)
+    } else if (findings.some((f) => f.severity !== 'note' && findingMatches(known.match, f))) {
+      verdict = 'xfail'
+      expected = pickEntry(known)
+      used.add(known)
+    }
+    // A failure the entry's match does not cover is a new failure, so the verdict stands.
+  }
+  return { ...result, findings, verdict, expected }
+}
+
+const pickEntry = (e: Expectation) => ({ status: e.status, reason: e.reason, bug: e.bug })
 
 export async function run(
   scenarios: Scenario[],
   reference: Target,
   candidates: Target[],
   opts: { concurrency?: number; onResult?: (r: ScenarioResult) => void } = {},
-): Promise<ScenarioResult[]> {
+): Promise<{ results: ScenarioResult[]; used: Set<Expectation> }> {
+  const used = new Set<Expectation>()
   const runId = Math.random().toString(36).slice(2, 6)
   const results: ScenarioResult[] = new Array(scenarios.length)
   let next = 0
@@ -103,24 +152,35 @@ export async function run(
       const missing = (scenario.needs ?? []).filter((need) => need === 'admin' && [reference, ...candidates].some((t) => !t.adminPassword))
       if (missing.length) {
         const empty: TargetRun = { target: reference.name, outcome: 'passed', calls: [], ms: 0 }
-        results[i] = { suite: scenario.suite, title: scenario.title, kind: scenario.kind, broken: false, reference: empty, candidates: [], skipped: `Needs ${missing.join(', ')} on every target.` }
+        results[i] = { id: scenario.id, suite: scenario.suite, title: scenario.title, kind: scenario.kind, broken: false, reference: empty, candidates: [], skipped: `Needs ${missing.join(', ')} on every target.` }
         opts.onResult?.(results[i]!)
         continue
       }
-      const [ref, ...cands] = await Promise.all([reference, ...candidates].map((t) => runOne(scenario, t, tag)))
+      const entries = candidates.map((c) => entriesFor(c.expectationSet, scenario.id))
+      const skips = entries.map((list) => list.find((e) => e.status === 'skip'))
+      skips.forEach((s) => s && used.add(s))
+      const running = candidates.filter((_, n) => !skips[n])
+      const [ref, ...ran] = await Promise.all([reference, ...running].map((t) => runOne(scenario, t, tag)))
+      const cands: CandidateResult[] = candidates.map((c, n) => {
+        const skip = skips[n]
+        if (skip) return { target: c.name, outcome: 'passed', calls: [], ms: 0, verdict: 'skip', findings: [], expected: pickEntry(skip) }
+        const judged = judge(ref!, ran[running.indexOf(c)]!, scenario.quirk)
+        return applyExpectations(judged, entries[n]!, used)
+      })
       results[i] = {
+        id: scenario.id,
         suite: scenario.suite,
         title: scenario.title,
         kind: scenario.kind,
         broken: ref!.outcome !== 'passed' && !scenario.quirk,
         quirk: scenario.quirk ? { text: scenario.quirk, seen: ref!.outcome !== 'passed' } : undefined,
         reference: ref!,
-        candidates: cands.map((c) => judge(ref!, c, scenario.quirk)),
+        candidates: cands,
       }
       opts.onResult?.(results[i]!)
     }
   }
 
   await Promise.all(Array.from({ length: opts.concurrency ?? 4 }, worker))
-  return results
+  return { results, used }
 }

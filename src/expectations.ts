@@ -1,0 +1,113 @@
+// Known results a candidate declares about itself, in a .ditto.yml in its own repo. Modelled on pytest's strict xfail
+// (a known failure that starts passing fails the run until its entry is removed), Chromium's TestExpectations (every
+// entry gives a reason, patterns may end in *), WPT's per-subtest expectations (an entry can forgive single findings,
+// not a whole scenario) and Autobahn's excluded cases (skip what the candidate does not implement).
+
+import type { Finding } from './compare.ts'
+
+export type Status = 'fail' | 'differs' | 'skip'
+
+export type Match = {
+  /** The step's label, such as "com.atproto.server.getSession" or "create alice". */
+  label?: string
+  /** The body path a finding is about, such as "didDoc" or "records[].cid". */
+  path?: string
+  /** The finding's text, such as "Error Unauthorized, reference AuthMissing." */
+  detail?: string
+}
+
+export type Expectation = {
+  /** A scenario id from `ditto list`, or a prefix ending in *, such as repo.blobs.* */
+  scenario: string
+  /**
+   * fail: known to fail, to be fixed. Passing again fails the run until the entry is removed.
+   * differs: a deliberate difference. Only the findings that match are forgiven.
+   * skip: not run on this candidate.
+   */
+  status: Status
+  reason: string
+  bug?: string
+  /** Narrows the entry to findings that match, or that match any of a list. Patterns are whole-string, * is a wildcard. */
+  match?: Match | Match[]
+}
+
+export type ExpectationSet = { source: string; expectations: Expectation[] }
+
+const STATUSES: Status[] = ['fail', 'differs', 'skip']
+const MATCH_KEYS = ['label', 'path', 'detail']
+
+export function parseExpectations(text: string, source: string): ExpectationSet {
+  const data = Bun.YAML.parse(text) as { expectations?: unknown } | null
+  const list = data?.expectations ?? []
+  if (!Array.isArray(list)) throw new Error(`${source}: expectations must be a list.`)
+  const expectations = list.map((raw, i) => {
+    const e = raw as Expectation
+    const where = `${source}: entry ${i + 1}`
+    if (!e || typeof e.scenario !== 'string' || !e.scenario) throw new Error(`${where} needs a scenario.`)
+    if (!STATUSES.includes(e.status)) throw new Error(`${where} has status "${e.status}". Use ${STATUSES.join(', ')}.`)
+    if (typeof e.reason !== 'string' || !e.reason.trim()) throw new Error(`${where} needs a reason.`)
+    if (e.scenario.includes('*') && !e.scenario.endsWith('*')) throw new Error(`${where}: a scenario pattern may only end in *.`)
+    if (e.match) {
+      if (e.status === 'skip') throw new Error(`${where}: skip cannot have a match, because nothing runs.`)
+      for (const m of [e.match].flat()) {
+        const keys = Object.keys(m ?? {})
+        const unknown = keys.filter((k) => !MATCH_KEYS.includes(k))
+        if (unknown.length) throw new Error(`${where}: match has unknown keys ${unknown.join(', ')}. Use ${MATCH_KEYS.join(', ')}.`)
+        if (!keys.length) throw new Error(`${where}: a match needs at least one of ${MATCH_KEYS.join(', ')}.`)
+      }
+    }
+    return e
+  })
+  return { source, expectations }
+}
+
+export async function loadExpectations(path: string): Promise<ExpectationSet> {
+  const file = Bun.file(path)
+  if (!(await file.exists())) throw new Error(`No expectations file at ${path}.`)
+  return parseExpectations(await file.text(), path)
+}
+
+export function scenarioMatches(pattern: string, id: string) {
+  return pattern.endsWith('*') ? id.startsWith(pattern.slice(0, -1)) : pattern === id
+}
+
+function glob(pattern: string, value: string | undefined) {
+  if (value === undefined) return false
+  const re = new RegExp(`^${pattern.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's')
+  return re.test(value)
+}
+
+export function findingMatches(match: Match | Match[] | undefined, f: Finding): boolean {
+  if (!match) return true
+  if (Array.isArray(match)) return match.some((m) => findingMatches(m, f))
+  return (
+    (match.label === undefined || glob(match.label, f.label)) &&
+    (match.path === undefined || glob(match.path, f.path?.replace(/\[\d+\]/g, '[]'))) &&
+    (match.detail === undefined || glob(match.detail, f.detail))
+  )
+}
+
+export function entriesFor(set: ExpectationSet | undefined, id: string) {
+  return (set?.expectations ?? []).filter((e) => scenarioMatches(e.scenario, id))
+}
+
+/** Turns failing scenarios into fail entries, keeping every entry the file already has. */
+export function baseline(existing: ExpectationSet | undefined, failing: string[], date: string): string {
+  const kept = existing?.expectations ?? []
+  const added = failing.filter((id) => !kept.some((e) => scenarioMatches(e.scenario, id)))
+  const all: Expectation[] = [...kept, ...added.map((id) => ({ scenario: id, status: 'fail' as const, reason: `Fails as of ${date}. Replace this with the reason.` }))]
+  const lines = [
+    '# Known results for this PDS, read by ditto.',
+    '# status: fail (known failure, to be fixed), differs (deliberate difference), skip (not run).',
+    '# A fail entry whose scenario passes again fails the run until the entry is removed.',
+    '',
+    'expectations:',
+  ]
+  for (const e of all) {
+    lines.push(`  - scenario: ${e.scenario}`, `    status: ${e.status}`, `    reason: ${JSON.stringify(e.reason)}`)
+    if (e.bug) lines.push(`    bug: ${e.bug}`)
+    // JSON is valid YAML, and keeps a single match and a list of them the same shape on the way back in.
+    if (e.match) lines.push(`    match: ${JSON.stringify(e.match)}`)
+  }
+  return `${lines.join('\n')}\n`
+}

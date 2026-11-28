@@ -9,6 +9,8 @@ export type Kind = 'happy' | 'sad'
 export type Need = 'admin'
 
 export type Scenario = {
+  /** Stable id used by .ditto.yml, the suite name plus a slug of the title unless given. */
+  id: string
   suite: string
   title: string
   kind: Kind
@@ -23,15 +25,22 @@ export type Scenario = {
 
 export type Suite = { name: string; scenarios: Scenario[] }
 
-type Body = Omit<Scenario, 'suite' | 'kind' | 'title'>
+type Body = Omit<Scenario, 'suite' | 'kind' | 'title' | 'id'> & { id?: string }
 type Def = { title: string; kind: Kind } & Body
 
 export const happy = (title: string, run: Scenario['run'], opts: Omit<Body, 'run'> = {}): Def => ({ title, kind: 'happy', run, ...opts })
 export const sad = (title: string, run: Scenario['run'], opts: Omit<Body, 'run'> = {}): Def => ({ title, kind: 'sad', run, ...opts })
 
 export function suite(name: string, defs: Def[]): Suite {
-  return { name, scenarios: defs.map((d) => ({ ...d, suite: name })) }
+  return { name, scenarios: defs.map((d) => ({ ...d, suite: name, id: `${name}.${d.id ?? slug(d.title)}` })) }
 }
+
+export const slug = (title: string) =>
+  title
+    .replace(/([a-z])([A-Z])/g, '$1-$2')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
 
 export class ExpectationFailed extends Error {}
 
