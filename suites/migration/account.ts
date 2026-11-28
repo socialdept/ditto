@@ -72,7 +72,7 @@ async function copyBlobs(from: Context, to: Context, did: string, auth: { bearer
 async function migrate(from: Context, to: Context, name: string) {
   const old = await seeded(from, name)
   const oldAuth = { bearer: old.accessJwt }
-  const { auth } = await create(from, to, old, name)
+  const { auth, password } = await create(from, to, old, name)
 
   const before = to.ok(await to.query('com.atproto.server.checkAccountStatus', { label: 'checkAccountStatus before the import', auth }))
   to.check(before.body.activated === false, `The new account is activated before the move (${before.body.activated}).`)
@@ -112,19 +112,42 @@ async function migrate(from: Context, to: Context, name: string) {
   const fresh = { ...old, accessJwt: auth.bearer }
   to.ok(await note(to, fresh, 'm3', false))
   const exported = to.ok(await to.query('com.atproto.sync.getRepo', { label: 'getRepo after the move', query: { did: old.did } }))
-  const verified = await verifyRepo(exported.bytes, old.did, await to.signingKey(old.did))
-  if (!verified.ok) return to.check(false, `The repo does not verify against the DID's new key after a write: ${verified.error}`)
-  const records = verified.records.filter((r) => !r.startsWith('app.bsky.actor.profile')).join(', ')
-  to.check(records === [`${NOTE}/m1`, `${NOTE}/m2`, `${NOTE}/m3`].join(', '), `The moved repo holds ${records}.`)
+  await verifyNotes(to, exported.bytes, old.did, ['m1', 'm2', 'm3'])
 
   const source = from.ok(await from.query('com.atproto.sync.getRepoStatus', { label: 'getRepoStatus on the old PDS', query: { did: old.did } }))
   from.check(source.body.active === false, `The old PDS still has the repo active (${source.body.active}).`)
+  return { old, moved: { ...old, password, accessJwt: auth.bearer } }
+}
+
+/** The repo verifies against the DID's current key in the PLC directory and holds exactly these notes. */
+async function verifyNotes(t: Context, bytes: Uint8Array | undefined, did: string, rkeys: string[]) {
+  const verified = await verifyRepo(bytes, did, await t.signingKey(did))
+  if (!verified.ok) return t.check(false, `The repo does not verify against the DID's current key: ${verified.error}`)
+  const records = verified.records.filter((r) => !r.startsWith('app.bsky.actor.profile')).join(', ')
+  t.check(records === rkeys.map((k) => `${NOTE}/${k}`).join(', '), `The repo holds ${records}.`)
+}
+
+/** Signs and submits a PLC operation from an account's own PDS with these rotation keys, the way MOOver adds a key. */
+async function rotate(t: Context, s: Session, keys: (pdsKeys: string[]) => string[]) {
+  const auth = { bearer: s.accessJwt }
+  const creds = t.ok(await t.query('com.atproto.identity.getRecommendedDidCredentials', { auth }))
+  const mark = await t.mailMark(s.email)
+  t.ok(await t.procedure('com.atproto.identity.requestPlcOperationSignature', { auth }))
+  const token = await t.mailCode(s.email, mark, /plc/i)
+  const rotationKeys = keys(creds.body.rotationKeys ?? [])
+  // Only the token and the keys, as MOOver's rotation key page sends: the PDS carries the rest forward.
+  const signed = t.ok(await t.procedure('com.atproto.identity.signPlcOperation', { auth, body: { token, rotationKeys }, ignore: ['operation.rotationKeys'] }))
+  return { operation: signed.body.operation, auth }
 }
 
 export default suite('migration.account', [
-  happy('an account moves in from another PDS', (t) => migrate(t.partner, t, 'movein'), needs),
+  happy('an account moves in from another PDS', async (t) => {
+    await migrate(t.partner, t, 'movein')
+  }, needs),
 
-  happy('an account moves out to another PDS', (t) => migrate(t, t.partner, 'moveout'), needs),
+  happy('an account moves out to another PDS', async (t) => {
+    await migrate(t, t.partner, 'moveout')
+  }, needs),
 
   happy(
     'an interrupted move resumes and catches the repo up',
@@ -156,6 +179,133 @@ export default suite('migration.account', [
       t.check(after.body.indexedRecords === source.body.indexedRecords, `The new PDS has ${after.body.indexedRecords} records, the old one ${source.body.indexedRecords}.`)
     },
     needs,
+  ),
+
+  happy(
+    'an account moves back to a PDS it left',
+    async (t) => {
+      // Out to the partner, which writes m3, then back. The account is still on this PDS, deactivated, so the way back
+      // signs in with the old password and catches the repo up with a diff, as MOOver does on a move back.
+      const { old, moved } = await migrate(t, t.partner, 'moveback')
+      const from = t.partner
+      const found = await t.query('com.atproto.repo.describeRepo', { label: 'describeRepo on the way back', query: { repo: old.did } })
+      t.check(found.status === 200 || found.body?.error === 'RepoDeactivated', `describeRepo answers ${found.status} ${found.body?.error ?? ''} for the account that left.`)
+      const session = t.ok(await t.procedure('com.atproto.server.createSession', { label: 'createSession with the old password', body: { identifier: old.did, password: old.password } }))
+      const auth = { bearer: session.body.accessJwt as string }
+      const status = t.ok(await t.query('com.atproto.server.checkAccountStatus', { label: 'checkAccountStatus on the way back', auth }))
+      const diff = from.ok(await from.query('com.atproto.sync.getRepo', { label: 'getRepo since this PDS revision', query: { did: old.did, since: status.body.repoRev } }))
+      t.ok(await t.procedure('com.atproto.repo.importRepo', { label: 'importRepo of the diff', auth, bytes: { data: diff.bytes!, type: CAR } }))
+      const missing = t.ok(await t.query('com.atproto.repo.listMissingBlobs', { label: 'listMissingBlobs on the way back', auth, query: { limit: 100 } }))
+      t.check(missing.body.blobs?.length === 0, `listMissingBlobs lists ${missing.body.blobs?.length} blobs the account already had here.`)
+
+      const mark = await from.mailMark(old.email)
+      from.ok(await from.procedure('com.atproto.identity.requestPlcOperationSignature', { auth: { bearer: moved.accessJwt } }))
+      const token = await from.mailCode(old.email, mark, /plc/i)
+      const creds = t.ok(await t.query('com.atproto.identity.getRecommendedDidCredentials', { auth }))
+      const signed = from.ok(await from.procedure('com.atproto.identity.signPlcOperation', { auth: { bearer: moved.accessJwt }, body: { token, ...creds.body } }))
+      t.ok(await t.procedure('com.atproto.identity.submitPlcOperation', { auth, body: { operation: signed.body.operation } }))
+      t.ok(await t.procedure('com.atproto.server.activateAccount', { auth }))
+      from.ok(await from.procedure('com.atproto.server.deactivateAccount', { auth: { bearer: moved.accessJwt }, body: {} }))
+
+      t.ok(await note(t, { ...old, accessJwt: auth.bearer }, 'm4', false))
+      const repo = t.ok(await t.query('com.atproto.sync.getRepo', { label: 'getRepo after the move back', query: { did: old.did } }))
+      await verifyNotes(t, repo.bytes, old.did, ['m1', 'm2', 'm3', 'm4'])
+    },
+    needs,
+  ),
+
+  sad(
+    'a half-moved account refuses a wrong password',
+    async (t) => {
+      const old = await seeded(t.partner, 'halfpw')
+      await create(t.partner, t, old, 'halfpw')
+      t.fails(await t.procedure('com.atproto.server.createSession', { label: 'createSession with a wrong password', body: { identifier: old.did, password: 'totally-wrong' } }), 401)
+    },
+    needs,
+  ),
+
+  happy(
+    'listMissingBlobs pages through every missing blob',
+    async (t) => {
+      const from = t.partner
+      const s = await from.createAccount('pages')
+      const auth = { bearer: s.accessJwt }
+      const blobs = []
+      for (const [i, label] of ['avatar', 'banner'].entries()) {
+        // Two different images: the same bytes would be one blob.
+        const data = Uint8Array.from([...PNG, i])
+        blobs.push(from.ok(await from.procedure('com.atproto.repo.uploadBlob', { label: `upload ${label}`, setup: true, auth, bytes: { data, type: 'image/png' } })).body.blob)
+      }
+      from.ok(await from.procedure('com.atproto.repo.putRecord', { label: 'write profile', setup: true, auth, body: { repo: s.did, collection: 'app.bsky.actor.profile', rkey: 'self', record: { $type: 'app.bsky.actor.profile', avatar: blobs[0], banner: blobs[1] } } }))
+      const { auth: newAuth } = await create(from, t, s, 'pages')
+      const repo = from.ok(await from.query('com.atproto.sync.getRepo', { query: { did: s.did } }))
+      t.ok(await t.procedure('com.atproto.repo.importRepo', { auth: newAuth, bytes: { data: repo.bytes!, type: CAR } }))
+      const first = t.ok(await t.query('com.atproto.repo.listMissingBlobs', { label: 'listMissingBlobs page 1', auth: newAuth, query: { limit: 1 } }))
+      t.check(first.body.blobs?.length === 1 && typeof first.body.cursor === 'string', `The first page has ${first.body.blobs?.length} blobs and cursor ${first.body.cursor}.`)
+      const second = t.ok(await t.query('com.atproto.repo.listMissingBlobs', { label: 'listMissingBlobs page 2', auth: newAuth, query: { limit: 1, cursor: first.body.cursor } }))
+      const cids = new Set([...first.body.blobs, ...(second.body.blobs ?? [])].map((b: { cid: string }) => b.cid))
+      t.check(cids.size === 2, `The two pages list ${cids.size} different blobs, the repo has 2.`)
+    },
+    needs,
+  ),
+
+  happy(
+    'a deactivated account still serves its blobs to its owner',
+    async (t) => {
+      // MOOver's missing-blobs page signs in to the old, turned-off account to copy what the move left behind.
+      const s = await t.createAccount('offblobs')
+      const auth = { bearer: s.accessJwt }
+      const blob = t.ok(await t.procedure('com.atproto.repo.uploadBlob', { label: 'upload avatar', setup: true, auth, bytes: { data: PNG, type: 'image/png' } }))
+      t.ok(await t.procedure('com.atproto.repo.putRecord', { label: 'write profile', setup: true, auth, body: { repo: s.did, collection: 'app.bsky.actor.profile', rkey: 'self', record: { $type: 'app.bsky.actor.profile', avatar: blob.body.blob } } }))
+      t.ok(await t.procedure('com.atproto.server.deactivateAccount', { auth, body: {} }))
+      const cid = blob.body.blob.ref.$link
+      const anon = await t.query('com.atproto.sync.getBlob', { label: 'getBlob without auth', query: { did: s.did, cid } })
+      t.check(anon.status >= 400, `getBlob serves a deactivated account's blob to anyone (${anon.status}).`)
+      t.ok(await t.query('com.atproto.sync.getBlob', { label: 'getBlob as the owner', auth, query: { did: s.did, cid } }))
+      t.ok(await t.query('com.atproto.sync.listBlobs', { label: 'listBlobs as the owner', auth, query: { did: s.did } }))
+    },
+  ),
+
+  sad(
+    'describeRepo of a taken-down repo answers RepoTakendown',
+    async (t) => {
+      // MOOver counts a deactivated, taken-down or suspended repo as one that already exists on the new PDS.
+      const s = await t.createAccount('takendown')
+      t.ok(await t.procedure('com.atproto.admin.updateSubjectStatus', { label: 'take down', setup: true, auth: t.admin(), body: { subject: { $type: 'com.atproto.admin.defs#repoRef', did: s.did }, takedown: { applied: true, ref: 'ditto' } } }))
+      t.fails(await t.query('com.atproto.repo.describeRepo', { query: { repo: s.did } }), 400, 'RepoTakendown')
+    },
+    { needs: ['admin'] },
+  ),
+
+  happy(
+    'signPlcOperation with new rotation keys carries the rest forward',
+    async (t) => {
+      const s = await t.createAccount('addkey')
+      const before = await t.plcData(s.did)
+      const userKey = (await Secp256k1Keypair.create()).did()
+      const { operation, auth } = await rotate(t, s, (pdsKeys) => [userKey, ...pdsKeys])
+      t.check(operation?.rotationKeys?.[0] === userKey, 'The signed operation does not put the new key first.')
+      t.check(JSON.stringify(operation?.alsoKnownAs) === JSON.stringify(before.alsoKnownAs), 'The signed operation changed alsoKnownAs.')
+      t.check(JSON.stringify(operation?.verificationMethods) === JSON.stringify(before.verificationMethods), 'The signed operation changed the verification methods.')
+      t.check(JSON.stringify(operation?.services) === JSON.stringify(before.services), 'The signed operation changed the services.')
+      const log = (await (await fetch(`${t.target.plc}/${s.did}/log/audit`)).json()) as { cid: string }[]
+      t.check(operation?.prev === log.at(-1)?.cid, 'The signed operation does not follow the last one in the PLC log.')
+      t.ok(await t.procedure('com.atproto.identity.submitPlcOperation', { auth, body: { operation }, ignore: ['operation.rotationKeys'] }))
+      t.check((await t.plcData(s.did)).rotationKeys?.[0] === userKey, 'The PLC directory does not have the new key first.')
+    },
+    { needs: ['plc', 'mail'] },
+  ),
+
+  sad(
+    "submitPlcOperation refuses an operation without the PDS's rotation key",
+    async (t) => {
+      const s = await t.createAccount('dropkey')
+      const userKey = (await Secp256k1Keypair.create()).did()
+      const { operation, auth } = await rotate(t, s, () => [userKey])
+      t.fails(await t.procedure('com.atproto.identity.submitPlcOperation', { auth, body: { operation }, ignore: ['operation.rotationKeys'] }), 400)
+      t.check((await t.plcData(s.did)).rotationKeys?.includes(userKey) !== true, 'The PLC directory took the operation anyway.')
+    },
+    { needs: ['plc', 'mail'] },
   ),
 
   sad(
