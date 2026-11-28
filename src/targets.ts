@@ -11,6 +11,8 @@ export type Target = {
   handleDomain: string
   /** Admin password for com.atproto.admin.* calls, when the target has one. */
   adminPassword?: string
+  /** The PLC directory this PDS uses, for checks that need a DID's signing key. */
+  plc?: string
   /** Path to the candidate's .ditto.yml, relative to the targets file. */
   expectations?: string
   /** The parsed expectations, filled in when the targets are loaded. */

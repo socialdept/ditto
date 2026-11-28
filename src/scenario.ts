@@ -6,7 +6,7 @@ import type { Target } from './targets.ts'
 import { Xrpc, type CallOptions, type Response } from './xrpc.ts'
 
 export type Kind = 'happy' | 'sad'
-export type Need = 'admin'
+export type Need = 'admin' | 'plc'
 
 export type Scenario = {
   /** Stable id used by .ditto.yml, the suite name plus a slug of the title unless given. */
@@ -49,7 +49,8 @@ export type Session = { did: string; handle: string; email: string; password: st
 export type Call = Response & { label: string; ignore?: string[]; setup?: boolean; lexicon?: LexiconProblem }
 
 /** setup: a step the scenario only depends on. Only its status and error are compared, its body is another suite's job. */
-type StepOptions = CallOptions & { label?: string; ignore?: string[]; setup?: boolean }
+/** quiet: not recorded at all, for calls whose count depends on the server's data, such as paging to the end. */
+type StepOptions = CallOptions & { label?: string; ignore?: string[]; setup?: boolean; quiet?: boolean }
 
 export class Context {
   readonly calls: Call[] = []
@@ -93,8 +94,19 @@ export class Context {
   private async record(pending: Promise<Response>, opts: StepOptions): Promise<Call> {
     const res = await pending
     const call: Call = { ...res, label: opts.label ?? res.nsid, ignore: opts.ignore, setup: opts.setup, lexicon: checkResponse(res) }
-    this.calls.push(call)
+    if (!opts.quiet) this.calls.push(call)
     return call
+  }
+
+  /** The DID's atproto signing key from the PLC directory, as a did:key. Not recorded: it is not a call to the PDS. */
+  async signingKey(did: string): Promise<string> {
+    if (!this.target.plc) throw new ExpectationFailed(`${this.target.name} has no PLC directory configured.`)
+    const res = await fetch(`${this.target.plc}/${did}/data`)
+    if (!res.ok) throw new ExpectationFailed(`The PLC directory has no ${did} (${res.status}).`)
+    const data = (await res.json()) as { verificationMethods?: { atproto?: string } }
+    const key = data.verificationMethods?.atproto
+    if (!key) throw new ExpectationFailed(`${did} has no atproto signing key in the PLC directory.`)
+    return key
   }
 
   admin(): CallOptions['auth'] {

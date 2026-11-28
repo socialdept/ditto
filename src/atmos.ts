@@ -30,6 +30,7 @@ export async function atmosTargets(sandbox: string): Promise<TargetsFile & { net
       // The first PDS takes the sandbox's handle domain, the others a subdomain named after them.
       handleDomain: i === 0 ? m.handleDomain : `${p.name}.${m.handleDomain}`,
       adminPassword,
+      plc: 'http://plc:2582',
       expectationSet: p.name === reference.name ? undefined : await fromContainer(m.project, p.name),
     })
   }
