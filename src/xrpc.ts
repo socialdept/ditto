@@ -10,11 +10,14 @@ export type CallOptions = {
   body?: unknown
   /** Raw bytes for blob uploads and repo imports. */
   bytes?: { data: Uint8Array; type: string }
+  /** A form body, as OAuth endpoints take. */
+  form?: Record<string, string>
   auth?: Auth
   headers?: Record<string, string>
 }
 
 export type Response = {
+  /** The XRPC method, or the path of a plain HTTP call such as /oauth/par. */
   nsid: string
   kind: 'query' | 'procedure'
   status: number
@@ -43,8 +46,13 @@ export class Xrpc {
     return this.call('procedure', nsid, opts)
   }
 
-  private async call(kind: Response['kind'], nsid: string, opts: CallOptions): Promise<Response> {
-    const url = new URL(`/xrpc/${nsid}`, this.target.url)
+  /** A plain HTTP call outside XRPC, such as an OAuth endpoint. Recorded under its path. */
+  http(method: 'GET' | 'POST', path: string, opts: CallOptions = {}) {
+    return this.call(method === 'GET' ? 'query' : 'procedure', path, opts, path)
+  }
+
+  private async call(kind: Response['kind'], nsid: string, opts: CallOptions, path = `/xrpc/${nsid}`): Promise<Response> {
+    const url = new URL(path, this.target.url)
     for (const [k, v] of Object.entries(opts.query ?? {})) {
       if (v === undefined) continue
       if (Array.isArray(v)) for (const item of v) url.searchParams.append(k, item)
@@ -60,6 +68,9 @@ export class Xrpc {
     if (opts.bytes) {
       headers['content-type'] = opts.bytes.type
       body = opts.bytes.data
+    } else if (opts.form) {
+      headers['content-type'] = 'application/x-www-form-urlencoded'
+      body = new URLSearchParams(opts.form).toString()
     } else if (opts.body !== undefined) {
       headers['content-type'] = 'application/json'
       body = JSON.stringify(opts.body)
@@ -83,7 +94,8 @@ export class Xrpc {
     }
     if (res.status >= 400 && out.body && typeof out.body === 'object') {
       out.error = out.body.error
-      out.message = out.body.message
+      // OAuth endpoints name the error the same way and describe it in error_description.
+      out.message = out.body.message ?? out.body.error_description
     }
     this.calls.push(out)
     return out

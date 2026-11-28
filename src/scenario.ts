@@ -17,7 +17,7 @@ export const ownerSuffix = (target: string) => `-${(BigInt(Bun.hash(target)) % 1
 /** The domain of a target's test addresses. */
 export const emailDomain = (target: string) => `${target}.ditto-mail.test`
 
-export type Need = 'admin' | 'plc' | 'mail' | 'partner'
+export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth'
 
 export type Scenario = {
   /** Stable id used by .ditto.yml, the suite name plus a slug of the title unless given. */
@@ -123,10 +123,20 @@ export class Context {
     return this.record(this.xrpc.procedure(nsid, opts), opts)
   }
 
-  private async record(pending: Promise<Response>, opts: StepOptions): Promise<Call> {
+  /** A plain HTTP call outside XRPC, such as an OAuth endpoint, recorded and compared under its path. */
+  http(method: 'GET' | 'POST', path: string, opts: StepOptions = {}) {
+    return this.record(this.xrpc.http(method, path, opts), opts, false)
+  }
+
+  /** Records a call made quietly, once it turns out to belong in the transcript. */
+  keep(call: Call) {
+    this.calls.push(call)
+  }
+
+  private async record(pending: Promise<Response>, opts: StepOptions, lexicon = true): Promise<Call> {
     const res = await pending
     const label = opts.label ?? res.nsid
-    const call: Call = { ...res, label: this.owner ? `partner ${label}` : label, ignore: opts.ignore, setup: opts.setup || !!this.owner, lexicon: checkResponse(res) }
+    const call: Call = { ...res, label: this.owner ? `partner ${label}` : label, ignore: opts.ignore, setup: opts.setup || !!this.owner, lexicon: lexicon ? checkResponse(res) : undefined }
     if (!opts.quiet) this.calls.push(call)
     return call
   }
