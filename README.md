@@ -93,6 +93,14 @@ expectations:
 
 - `scenario` is an id from `ditto list`, or a prefix ending in `*`.
 - `status` is `fail`, `differs` or `skip`, and every entry needs a `reason`. `bug` is optional.
+- `mail.codes` sets how ditto finds the code in this PDS's emails: a regular expression, or a list of them, tried in order, and the first match in a message is the code. Without it, ditto looks for the reference PDS's format, `\b[A-Z0-9]{5}-[A-Z0-9]{5}\b`. A PDS that formats codes another way declares it here instead of failing every email flow:
+
+  ```yaml
+  mail:
+    # Email verification codes are two groups of six, the rest two groups of five.
+    codes: '\b[A-Z0-9]{5,6}-[A-Z0-9]{5,6}\b'
+  ```
+
 - `match` narrows an entry to findings whose `label` (the step), `path` (the body path, `[]` for any index) and `detail` (the finding's text) match. Patterns are whole strings with `*` as a wildcard. A list matches any of its items.
 
 How entries change the result:
@@ -153,7 +161,7 @@ export default suite('server.sessions', [
 - Pass `ignore: ['contact']` on a call for body paths that may differ by configuration.
 - `setup: true` on a call compares only its status and error. `quiet: true` leaves it out of the comparison, for calls whose number depends on the server's data, such as paging to the end of listRepos.
 - `t.signingKey(did)` reads the DID's key from the PLC directory. Mark such a scenario with `{ needs: ['plc'] }`.
-- `t.mailMark(address)` before a request and `t.mailCode(address, mark, /subject/)` after it read the emailed code from the sandbox's mail service, waiting up to 60 s. Mark such a scenario with `{ needs: ['mail'] }`. Each target's addresses use their own domain, `<target>.ditto.test`, so targets can share a mail catcher.
+- `t.mailMark(address)` before a request and `t.mailCode(address, mark, /subject/)` after it read the emailed code from the sandbox's mail service, waiting up to 60 s. Codes are found with the candidate's `mail.codes`, or the reference format. Mark such a scenario with `{ needs: ['mail'] }`. Each target's addresses use their own domain, `<target>.ditto.test`, so targets can share a mail catcher.
 - `t.subscribe(cursor?)` opens subscribeRepos, and `t.recordFrames(label, frames)` adds frames to the comparison, one entry each. Subscriptions close when the scenario ends.
 - `{ quirk: '...' }` on a scenario records a known bug in the reference. Expectations still judge every target, and differences from the reference become notes.
 
