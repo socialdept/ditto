@@ -171,13 +171,17 @@ export class Context {
   }
 
   async signingKey(did: string): Promise<string> {
+    const key = (await this.plcData(did)).verificationMethods?.atproto
+    if (!key) throw new ExpectationFailed(`${did} has no atproto signing key in the PLC directory.`)
+    return key
+  }
+
+  /** The DID's current state in the PLC directory. Not recorded: it is not a call to the PDS. */
+  async plcData(did: string): Promise<{ rotationKeys?: string[]; verificationMethods?: { atproto?: string }; alsoKnownAs?: string[]; services?: Record<string, { endpoint: string }> }> {
     if (!this.target.plc) throw new ExpectationFailed(`${this.target.name} has no PLC directory configured.`)
     const res = await fetch(`${this.target.plc}/${did}/data`)
     if (!res.ok) throw new ExpectationFailed(`The PLC directory has no ${did} (${res.status}).`)
-    const data = (await res.json()) as { verificationMethods?: { atproto?: string } }
-    const key = data.verificationMethods?.atproto
-    if (!key) throw new ExpectationFailed(`${did} has no atproto signing key in the PLC directory.`)
-    return key
+    return (await res.json()) as never
   }
 
   // Firehose
