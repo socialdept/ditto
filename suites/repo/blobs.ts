@@ -1,0 +1,53 @@
+import { happy, sad, suite } from '../../src/scenario.ts'
+
+/** A 1x1 transparent PNG. */
+const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0))
+
+export default suite('repo.blobs', [
+  happy('uploadBlob returns a blob ref, and a record that uses it makes it fetchable', async (t) => {
+    const s = await t.createAccount('blobber')
+    const auth = { bearer: s.accessJwt }
+    const up = t.ok(await t.procedure('com.atproto.repo.uploadBlob', { auth, bytes: { data: PNG, type: 'image/png' } }))
+    const blob = up.body.blob
+    t.check(blob?.$type === 'blob' && blob.ref?.$link && blob.mimeType === 'image/png' && blob.size === PNG.length, `Unexpected blob ref ${JSON.stringify(blob)}.`)
+    t.ok(await t.procedure('com.atproto.repo.putRecord', { auth, body: { repo: s.did, collection: 'app.bsky.actor.profile', rkey: 'self', record: { $type: 'app.bsky.actor.profile', avatar: blob } } }))
+    const got = t.ok(await t.query('com.atproto.sync.getBlob', { query: { did: s.did, cid: blob.ref.$link } }))
+    t.check(got.bytes?.length === PNG.length, `getBlob returned ${got.bytes?.length} bytes.`)
+    const listed = t.ok(await t.query('com.atproto.repo.listMissingBlobs', { auth }))
+    t.check(listed.body.blobs.length === 0, 'listMissingBlobs is not empty.')
+  }),
+
+  happy('uploading the same bytes twice gives the same CID', async (t) => {
+    const s = await t.createAccount('twice')
+    const auth = { bearer: s.accessJwt }
+    const a = t.ok(await t.procedure('com.atproto.repo.uploadBlob', { label: 'uploadBlob first', auth, bytes: { data: PNG, type: 'image/png' } }))
+    const b = t.ok(await t.procedure('com.atproto.repo.uploadBlob', { label: 'uploadBlob second', auth, bytes: { data: PNG, type: 'image/png' } }))
+    t.check(a.body.blob.ref.$link === b.body.blob.ref.$link, 'The CIDs differ.')
+  }),
+
+  happy('listBlobs lists the blobs a repo uses', async (t) => {
+    const s = await t.createAccount('listblob')
+    const auth = { bearer: s.accessJwt }
+    const up = t.ok(await t.procedure('com.atproto.repo.uploadBlob', { auth, bytes: { data: PNG, type: 'image/png' } }))
+    t.ok(await t.procedure('com.atproto.repo.putRecord', { auth, body: { repo: s.did, collection: 'app.bsky.actor.profile', rkey: 'self', record: { $type: 'app.bsky.actor.profile', avatar: up.body.blob } } }))
+    const res = t.ok(await t.query('com.atproto.sync.listBlobs', { query: { did: s.did } }))
+    t.check(res.body.cids.includes(up.body.blob.ref.$link), 'listBlobs does not list the avatar.')
+  }),
+
+  sad('uploadBlob refuses a call without a token', async (t) => {
+    t.fails(await t.procedure('com.atproto.repo.uploadBlob', { bytes: { data: PNG, type: 'image/png' } }), 401)
+  }),
+
+  sad('getBlob of an unknown CID fails', async (t) => {
+    const s = await t.createAccount('noblob')
+    const res = await t.query('com.atproto.sync.getBlob', { query: { did: s.did, cid: 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy' } })
+    t.check(res.status >= 400, `Expected an error, got ${res.status}.`)
+  }),
+
+  sad('a record cannot use a blob that was never uploaded', async (t) => {
+    const s = await t.createAccount('fakeblob')
+    const blob = { $type: 'blob', ref: { $link: 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy' }, mimeType: 'image/png', size: 68 }
+    const res = await t.procedure('com.atproto.repo.putRecord', { auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: 'app.bsky.actor.profile', rkey: 'self', record: { $type: 'app.bsky.actor.profile', avatar: blob } } })
+    t.check(res.status === 400, `Expected 400, got ${res.status}.`)
+  }),
+])
