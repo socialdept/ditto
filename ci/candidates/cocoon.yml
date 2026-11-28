@@ -3,8 +3,6 @@
 # A candidate file adds one service named `candidate` that listens on :3000. Labels tell ditto the rest:
 #   ditto.handle-domain  the domain new handles go under (required)
 #   ditto.expectations   where the image keeps its .ditto.yml (default /.ditto.yml)
-#   ditto.oauth-sign-in  how ditto signs in on its OAuth pages: atproto-oauth-provider or cocoon (default none, so
-#                        the scenarios that sign in through OAuth are skipped)
 # The admin password is DITTO_ADMIN_PASSWORD, the PLC directory http://plc:2582 and the mail catcher mailpit:1025.
 
 services:
@@ -15,7 +13,12 @@ services:
     networks: { default: { aliases: [candidate.ditto.test] } }
     labels:
       ditto.handle-domain: candidate.ditto.test
-      ditto.oauth-sign-in: cocoon
+      # Upstream Cocoon's image carries no .ditto.yml, so this file supplies one with its OAuth sign-in, read only while
+      # the default image runs. With --image, the label is empty and ditto reads the build's own /.ditto.yml.
+      ditto.expectations: ${DITTO_DEFAULT_IMAGE:+/.ditto.upstream.yml}
+    configs:
+      - source: cocoon-ditto
+        target: /.ditto.upstream.yml
     entrypoint:
       - sh
       - -ec
@@ -80,3 +83,18 @@ services:
         } })
     depends_on:
       candidate: { condition: service_started, restart: true }
+
+configs:
+  cocoon-ditto:
+    content: |
+      # Cocoon's server-rendered sign-in and consent forms.
+      oauth:
+        sign-in:
+          # Not signed in, so the authorize page sends the browser to the sign-in form, keeping the request in the query.
+          - get: '{authorize}'
+          - post: '{redirect}'
+            form: { username: '{handle}', password: '{password}', query_params: '{redirect.query}' }
+          # Signing in sends it back to the consent page.
+          - get: '{redirect}'
+          - post: /oauth/authorize
+            form: { request_uri: '{request_uri}', accept_or_reject: '{consent}' }
