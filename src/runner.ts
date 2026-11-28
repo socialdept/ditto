@@ -3,7 +3,7 @@
 import { compare, type Entry, type Finding } from './compare.ts'
 import { entriesFor, findingMatches, type Expectation } from './expectations.ts'
 import { Normalizer } from './normalize.ts'
-import { Context, ExpectationFailed, emailDomain, type Call, type Scenario } from './scenario.ts'
+import { Context, ExpectationFailed, emailDomain, ownerSuffix, type Call, type Scenario } from './scenario.ts'
 import type { Target } from './targets.ts'
 
 export type TargetRun = {
@@ -42,8 +42,8 @@ export type ScenarioResult = {
   skipped?: string
 }
 
-async function runOne(scenario: Scenario, target: Target, tag: string): Promise<TargetRun> {
-  const t = new Context(target, tag)
+async function runOne(scenario: Scenario, target: Target, tag: string, partner?: Target): Promise<TargetRun> {
+  const t = new Context(target, tag, partner)
   const started = performance.now()
   let outcome: TargetRun['outcome'] = 'passed'
   let reason: string | undefined
@@ -63,7 +63,16 @@ async function runOne(scenario: Scenario, target: Target, tag: string): Promise<
     ...(target.publicHost ? { [`did:web:${target.publicHost}`]: '<pds-did>', [target.publicHost]: '<pds-host>' } : {}),
     [target.handleDomain]: '<handle-domain>',
     [tag]: '<run>',
+    [`${tag}${ownerSuffix(target.name)}`]: '<run>-<owner>',
     [emailDomain(target.name)]: '<email-domain>',
+    ...(partner
+      ? {
+          [partner.url]: '<partner-url>',
+          [new URL(partner.url).host]: '<partner-host>',
+          [partner.handleDomain]: '<partner-handle-domain>',
+          ...(partner.publicHost ? { [`did:web:${partner.publicHost}`]: '<partner-did>', [partner.publicHost]: '<partner-host>' } : {}),
+        }
+      : {}),
   })
   return { target: target.name, outcome, reason, calls: t.calls.map((c) => entry(c, normalizer)), ms: Math.round(performance.now() - started) }
 }
@@ -141,7 +150,7 @@ export async function run(
   scenarios: Scenario[],
   reference: Target,
   candidates: Target[],
-  opts: { concurrency?: number; onResult?: (r: ScenarioResult) => void } = {},
+  opts: { concurrency?: number; partner?: Target; onResult?: (r: ScenarioResult) => void } = {},
 ): Promise<{ results: ScenarioResult[]; used: Set<Expectation> }> {
   const used = new Set<Expectation>()
   const runId = Math.random().toString(36).slice(2, 6)
@@ -153,7 +162,7 @@ export async function run(
       const i = next++
       const scenario = scenarios[i]!
       const tag = `${runId}${i.toString(36)}`
-      const missing = (scenario.needs ?? []).filter((need) => [reference, ...candidates].some((t) => !{ admin: t.adminPassword, plc: t.plc, mail: t.mail }[need]))
+      const missing = (scenario.needs ?? []).filter((need) => (need === 'partner' ? !opts.partner : [reference, ...candidates].some((t) => !{ admin: t.adminPassword, plc: t.plc, mail: t.mail }[need])))
       if (missing.length) {
         const empty: TargetRun = { target: reference.name, outcome: 'passed', calls: [], ms: 0 }
         results[i] = { id: scenario.id, suite: scenario.suite, title: scenario.title, kind: scenario.kind, broken: false, reference: empty, candidates: [], skipped: `Needs ${missing.join(', ')} on every target.` }
@@ -164,7 +173,7 @@ export async function run(
       const skips = entries.map((list) => list.find((e) => e.status === 'skip'))
       skips.forEach((s) => s && used.add(s))
       const running = candidates.filter((_, n) => !skips[n])
-      const [ref, ...ran] = await Promise.all([reference, ...running].map((t) => runOne(scenario, t, tag)))
+      const [ref, ...ran] = await Promise.all([reference, ...running].map((t) => runOne(scenario, t, tag, opts.partner)))
       const cands: CandidateResult[] = candidates.map((c, n) => {
         const skip = skips[n]
         if (skip) return { target: c.name, outcome: 'passed', calls: [], ms: 0, verdict: 'skip', findings: [], expected: pickEntry(skip) }

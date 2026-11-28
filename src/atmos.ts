@@ -23,7 +23,8 @@ export async function atmosTargets(sandbox: string): Promise<TargetsFile & { net
   const compose = (await Bun.file(join(dir, 'generated/compose.json')).json().catch(() => ({}))) as { services?: Record<string, unknown> }
   const mail = compose.services?.mail ? 'http://mail:8080' : undefined
 
-  const reference = m.pds.find((p) => (p.flavor ?? 'reference') === 'reference')
+  // The first reference PDS is the reference, a second one the partner for scenarios that need two PDSes.
+  const [reference, partner] = m.pds.filter((p) => (p.flavor ?? 'reference') === 'reference')
   if (!reference) throw new Error(`Sandbox "${sandbox}" has no reference PDS to compare against.`)
 
   const targets: Target[] = []
@@ -37,10 +38,10 @@ export async function atmosTargets(sandbox: string): Promise<TargetsFile & { net
       adminPassword,
       plc: 'http://plc:2582',
       mail: p.email === false ? undefined : mail,
-      expectationSet: p.name === reference.name ? undefined : await fromContainer(m.project, p.name),
+      expectationSet: p.name === reference.name || p.name === partner?.name ? undefined : await fromContainer(m.project, p.name),
     })
   }
-  return { reference: reference.name, targets, network: `${m.project}_net` }
+  return { reference: reference.name, partner: partner?.name, targets, network: `${m.project}_net` }
 }
 
 async function docker(args: string[]) {

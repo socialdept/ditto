@@ -26,6 +26,11 @@ export type Target = {
 export type TargetsFile = {
   /** Name of the target whose answers count as correct. */
   reference: string
+  /**
+   * Name of a second reference PDS, never a candidate. Scenarios that need two PDSes, such as migration, pair each
+   * target with it, so one end is always the reference implementation.
+   */
+  partner?: string
   targets: Target[]
 }
 
@@ -45,14 +50,16 @@ export async function loadTargets(path: string): Promise<TargetsFile> {
   return data
 }
 
-export function pick(file: TargetsFile, names?: string[]): { reference: Target; candidates: Target[] } {
+export function pick(file: TargetsFile, names?: string[]): { reference: Target; partner?: Target; candidates: Target[] } {
   const reference = file.targets.find((t) => t.name === file.reference)!
-  const others = file.targets.filter((t) => t.name !== file.reference)
-  if (!names?.length) return { reference, candidates: others }
+  const partner = file.partner ? file.targets.find((t) => t.name === file.partner) : undefined
+  if (file.partner && !partner) throw new Error(`No target named "${file.partner}" to be the partner.`)
+  const others = file.targets.filter((t) => t.name !== file.reference && t.name !== file.partner)
+  if (!names?.length) return { reference, partner, candidates: others }
   const candidates = names.map((n) => {
     const t = others.find((o) => o.name === n)
     if (!t) throw new Error(`No candidate named "${n}". Candidates: ${others.map((o) => o.name).join(', ')}.`)
     return t
   })
-  return { reference, candidates }
+  return { reference, partner, candidates }
 }

@@ -10,10 +10,13 @@ import type { Target } from './targets.ts'
 import { Xrpc, type CallOptions, type Response } from './xrpc.ts'
 
 export type Kind = 'happy' | 'sad'
+/** What a partner's handles carry for the target they belong to, such as -9m. */
+export const ownerSuffix = (target: string) => `-${(BigInt(Bun.hash(target)) % 1296n).toString(36).padStart(2, '0')}`
+
 /** The domain of a target's test addresses. */
 export const emailDomain = (target: string) => `${target}.ditto.test`
 
-export type Need = 'admin' | 'plc' | 'mail'
+export type Need = 'admin' | 'plc' | 'mail' | 'partner'
 
 export type Scenario = {
   /** Stable id used by .ditto.yml, the suite name plus a slug of the title unless given. */
@@ -60,30 +63,49 @@ export type Call = Response & { label: string; ignore?: string[]; setup?: boolea
 type StepOptions = CallOptions & { label?: string; ignore?: string[]; setup?: boolean; quiet?: boolean }
 
 export class Context {
-  readonly calls: Call[] = []
+  readonly calls: Call[]
   private subscriptions: Subscription[] = []
   private xrpc: Xrpc
+  private partnerContext?: Context
 
   /**
    * @param tag Short text unique to this run and scenario, shared by every target, so names line up in the diff.
+   * @param partnerTarget A second reference PDS, for scenarios that need two PDSes.
+   * @param owner Set on a partner's context: the context whose transcript its calls join.
    */
   constructor(
     readonly target: Target,
     readonly tag: string,
+    private partnerTarget?: Target,
+    private owner?: Context,
   ) {
     this.xrpc = new Xrpc(target)
+    this.calls = owner?.calls ?? []
+  }
+
+  /**
+   * The partner PDS, a second reference PDS. Its calls join this transcript as setup steps labelled "partner ...":
+   * only their status and error are compared, so a target whose token or data the partner refuses still fails.
+   */
+  get partner(): Context {
+    if (!this.partnerTarget) throw new ExpectationFailed('No partner PDS is configured.')
+    this.partnerContext ??= new Context(this.partnerTarget, this.tag, undefined, this)
+    return this.partnerContext
   }
 
   // Names
 
   /** A handle unique to this run, the same local part on every target. */
   handle(name: string) {
-    return `${name.slice(0, 8)}${this.tag}.${this.target.handleDomain}`
+    // Every target's run shares the partner, so a partner's names also carry a short code for the target they belong to.
+    // Two characters, since the reference PDS refuses a first label over 18.
+    const owner = this.owner ? ownerSuffix(this.owner.target.name) : ''
+    return `${name.slice(0, 8)}${this.tag}${owner}.${this.target.handleDomain}`.toLowerCase()
   }
 
   email(name: string) {
     // Each target has its own domain: targets can share one mail catcher, and a code must reach only its own account.
-    return `${name}-${this.tag}@${emailDomain(this.target.name)}`
+    return `${name}-${this.tag}@${emailDomain((this.owner ?? this).target.name)}`
   }
 
   password(name: string) {
@@ -102,7 +124,8 @@ export class Context {
 
   private async record(pending: Promise<Response>, opts: StepOptions): Promise<Call> {
     const res = await pending
-    const call: Call = { ...res, label: opts.label ?? res.nsid, ignore: opts.ignore, setup: opts.setup, lexicon: checkResponse(res) }
+    const label = opts.label ?? res.nsid
+    const call: Call = { ...res, label: this.owner ? `partner ${label}` : label, ignore: opts.ignore, setup: opts.setup || !!this.owner, lexicon: checkResponse(res) }
     if (!opts.quiet) this.calls.push(call)
     return call
   }

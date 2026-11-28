@@ -77,7 +77,7 @@ function selected(all: Scenario[]) {
 
 /** Loads --expectations onto the candidates, on the host, so the files need not be inside the container. */
 async function attachExpectations(targets: TargetsFile) {
-  const candidates = targets.targets.filter((t) => t.name !== targets.reference && (!values.candidate?.length || values.candidate.includes(t.name)))
+  const candidates = targets.targets.filter((t) => t.name !== targets.reference && t.name !== targets.partner && (!values.candidate?.length || values.candidate.includes(t.name)))
   for (const arg of values.expectations ?? []) {
     const eq = arg.indexOf('=')
     const name = eq > 0 ? arg.slice(0, eq) : undefined
@@ -165,7 +165,7 @@ async function main(): Promise<number> {
     return 1
   }
 
-  const { reference, candidates } = pick(targets, values.candidate)
+  const { reference, partner, candidates } = pick(targets, values.candidate)
   if (!candidates.length) {
     console.error('There are no candidates to compare with the reference.')
     return 1
@@ -175,12 +175,13 @@ async function main(): Promise<number> {
     return 1
   }
 
-  console.log(`Reference ${reference.name} (${reference.url}), candidates ${candidates.map((c) => `${c.name} (${c.url})`).join(', ')}`)
+  console.log(`Reference ${reference.name} (${reference.url}), candidates ${candidates.map((c) => `${c.name} (${c.url})`).join(', ')}${partner ? `, partner ${partner.name}` : ''}`)
   for (const c of candidates) {
     if (c.expectationSet) console.log(`Expectations for ${c.name} from ${c.expectationSet.source}, ${c.expectationSet.expectations.length} entries`)
   }
   console.log('')
   const { results, used } = await run(scenarios, reference, candidates, {
+    partner,
     concurrency: Number(values.concurrency ?? 4),
     onResult: (r) => console.log(line(r)),
   })
