@@ -12,7 +12,7 @@ const PATTERNS: [category: string, re: RegExp][] = [
 
 const TID = /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/
 /** Keys whose values are random per server: tokens, codes and revisions. */
-const OPAQUE_KEYS = new Set(['rev', 'repoRev', 'since', 'code', 'token', 'password', 'nonce', 'cursor'])
+const OPAQUE_KEYS = new Set(['sig', 'rev', 'repoRev', 'since', 'code', 'token', 'password', 'nonce', 'cursor'])
 /** Keys that share a placeholder series, so a commit's since lines up with the rev it names. */
 const CATEGORY: Record<string, string> = { since: 'rev', repoRev: 'rev' }
 /** Number-valued keys that are per server, such as firehose sequence numbers. */

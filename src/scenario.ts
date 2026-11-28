@@ -9,7 +9,10 @@ import type { Target } from './targets.ts'
 import { Xrpc, type CallOptions, type Response } from './xrpc.ts'
 
 export type Kind = 'happy' | 'sad'
-export type Need = 'admin' | 'plc'
+/** The domain of a target's test addresses. */
+export const emailDomain = (target: string) => `${target}.ditto.test`
+
+export type Need = 'admin' | 'plc' | 'mail'
 
 export type Scenario = {
   /** Stable id used by .ditto.yml, the suite name plus a slug of the title unless given. */
@@ -78,7 +81,8 @@ export class Context {
   }
 
   email(name: string) {
-    return `${name}-${this.tag}@ditto.test`
+    // Each target has its own domain: targets can share one mail catcher, and a code must reach only its own account.
+    return `${name}-${this.tag}@${emailDomain(this.target.name)}`
   }
 
   password(name: string) {
@@ -103,6 +107,36 @@ export class Context {
   }
 
   /** The DID's atproto signing key from the PLC directory, as a did:key. Not recorded: it is not a call to the PDS. */
+  /** The ids of the codes already sent to an address, so mailCode() takes only a newer one. Call before the request. */
+  async mailMark(address: string): Promise<Set<string>> {
+    return new Set((await this.codes(address)).map((c) => c.id))
+  }
+
+  /**
+   * Waits for a new emailed code to an address, one not in the mark, whose subject matches. Catchers take a few seconds
+   * to show a message, so this polls for up to 60 s.
+   */
+  async mailCode(address: string, mark: Set<string>, subject: RegExp): Promise<string> {
+    const deadline = Date.now() + 60_000
+    while (Date.now() < deadline) {
+      const fresh = (codes: { id: string; code: string; subject: string }[]) => codes.find((c) => !mark.has(c.id) && subject.test(c.subject))
+      if (fresh(await this.codes(address))) {
+        // Another mail to the same address, such as a sign-up email sent late, can land first. Settle, then take the newest.
+        await Bun.sleep(1500)
+        return fresh(await this.codes(address))!.code
+      }
+      await Bun.sleep(500)
+    }
+    throw new ExpectationFailed(`No email matching ${subject} reached ${address} within 60 s.`)
+  }
+
+  private async codes(address: string): Promise<{ id: string; code: string; subject: string }[]> {
+    if (!this.target.mail) throw new ExpectationFailed(`${this.target.name} has no mail service configured.`)
+    const res = await fetch(`${this.target.mail}/mail/codes?to=${encodeURIComponent(address)}`)
+    if (!res.ok) throw new ExpectationFailed(`The mail service answered ${res.status}.`)
+    return ((await res.json()) as { codes: { id: string; code: string; subject: string }[] }).codes
+  }
+
   async signingKey(did: string): Promise<string> {
     if (!this.target.plc) throw new ExpectationFailed(`${this.target.name} has no PLC directory configured.`)
     const res = await fetch(`${this.target.plc}/${did}/data`)

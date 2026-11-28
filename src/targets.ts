@@ -13,6 +13,10 @@ export type Target = {
   adminPassword?: string
   /** The PLC directory this PDS uses, for checks that need a DID's signing key. */
   plc?: string
+  /** The host the PDS names itself by, in its DID document and PLC entries, when it differs from the url's. */
+  publicHost?: string
+  /** An Atmosfera mail service (GET /mail/codes?to=), for flows that email a code. */
+  mail?: string
   /** Path to the candidate's .ditto.yml, relative to the targets file. */
   expectations?: string
   /** The parsed expectations, filled in when the targets are loaded. */

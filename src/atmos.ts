@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { parseExpectations, type ExpectationSet } from './expectations.ts'
 import type { Target, TargetsFile } from './targets.ts'
 
-type Manifest = { handleDomain: string; project: string; pds: { name: string; flavor?: string }[] }
+type Manifest = { domain: string; handleDomain: string; project: string; pds: { name: string; flavor?: string; email?: boolean }[] }
 
 /** The image label that names where a PDS image keeps its .ditto.yml. Without it, ditto looks at /.ditto.yml. */
 export const EXPECTATIONS_LABEL = 'ditto.expectations'
@@ -19,6 +19,10 @@ export async function atmosTargets(sandbox: string): Promise<TargetsFile & { net
   const env = await Bun.file(join(dir, '.env')).text().catch(() => '')
   const adminPassword = env.match(/^ADMIN_PASSWORD=(.*)$/m)?.[1]?.trim()
 
+  // The sandbox runs a mail service when a mail catcher is configured. It serves the codes PDSes email.
+  const compose = (await Bun.file(join(dir, 'generated/compose.json')).json().catch(() => ({}))) as { services?: Record<string, unknown> }
+  const mail = compose.services?.mail ? 'http://mail:8080' : undefined
+
   const reference = m.pds.find((p) => (p.flavor ?? 'reference') === 'reference')
   if (!reference) throw new Error(`Sandbox "${sandbox}" has no reference PDS to compare against.`)
 
@@ -27,10 +31,12 @@ export async function atmosTargets(sandbox: string): Promise<TargetsFile & { net
     targets.push({
       name: p.name,
       url: `http://${p.name}:3000`,
+      publicHost: `${p.name}.${m.domain}`,
       // The first PDS takes the sandbox's handle domain, the others a subdomain named after them.
       handleDomain: i === 0 ? m.handleDomain : `${p.name}.${m.handleDomain}`,
       adminPassword,
       plc: 'http://plc:2582',
+      mail: p.email === false ? undefined : mail,
       expectationSet: p.name === reference.name ? undefined : await fromContainer(m.project, p.name),
     })
   }
