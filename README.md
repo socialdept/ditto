@@ -130,7 +130,7 @@ The format borrows from existing conformance suites: strict expected failures fr
 | `sync.firehose` | subscribeRepos events after account creation, writes, applyWrites and takedowns, signed commits, the since chain, cursor replay, FutureCursor. |
 | `admin.accounts`, `admin.moderation`, `admin.invites` | Admin account changes, repo, record and blob takedowns, invite codes. |
 
-| `migration.account` | Moving an account in from another PDS and out to one: service auth, createAccount with the existing DID, importRepo, missing blobs, the PLC update signed with an emailed code, activate and deactivate. Then a write on the new PDS, verified against the DID's new key. Also refusals of createAccount without service auth or with a token for another method or service. |
+| `migration.account` | Moving an account in from another PDS and out to one, in the order [PDS MOOver](https://pdsmoover.com) uses: service auth, createAccount with the existing DID, a new session, importRepo, every blob from listBlobs with a listMissingBlobs catch-up, preferences, the PLC update with the user's own rotation key first, activate and deactivate. Then a write on the new PDS, verified against the DID's new key. An interrupted move that resumes and catches the repo up with `getRepo` since the new PDS's revision. Refusals of createAccount without service auth or with a token for another method or service. |
 
 OAuth is not covered yet.
 
