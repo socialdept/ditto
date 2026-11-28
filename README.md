@@ -116,12 +116,13 @@ The format borrows from existing conformance suites: strict expected failures fr
 | `server.accounts`, `server.sessions` | Account creation, sign-in, refresh, sign-out, describeServer. |
 | `server.identity` | Service-auth tokens, checked against the DID's key, and handle resolution and changes. |
 | `server.lifecycle` | App passwords, checkAccountStatus, deactivation and activation. |
+| `server.email` | Email confirmation, password reset, email change, account deletion and PLC operation signing, each with the emailed code and with a wrong one. |
 | `repo.records`, `repo.writes`, `repo.blobs` | Record reads and writes, applyWrites, swaps, validation, blobs. |
 | `sync.repo` | getRepo CARs and getRecord proofs, verified with `@atproto/repo`, plus getBlocks, getLatestCommit, getRepoStatus, listRepos. |
 | `sync.firehose` | subscribeRepos events after account creation, writes, applyWrites and takedowns, signed commits, the since chain, cursor replay, FutureCursor. |
 | `admin.accounts`, `admin.moderation`, `admin.invites` | Admin account changes, repo, record and blob takedowns, invite codes. |
 
-Email flows (confirmation, password reset, email changes) and OAuth are not covered yet.
+OAuth and account migration are not covered yet.
 
 ## Writing scenarios
 
@@ -152,6 +153,7 @@ export default suite('server.sessions', [
 - Pass `ignore: ['contact']` on a call for body paths that may differ by configuration.
 - `setup: true` on a call compares only its status and error. `quiet: true` leaves it out of the comparison, for calls whose number depends on the server's data, such as paging to the end of listRepos.
 - `t.signingKey(did)` reads the DID's key from the PLC directory. Mark such a scenario with `{ needs: ['plc'] }`.
+- `t.mailMark(address)` before a request and `t.mailCode(address, mark, /subject/)` after it read the emailed code from the sandbox's mail service, waiting up to 60 s. Mark such a scenario with `{ needs: ['mail'] }`. Each target's addresses use their own domain, `<target>.ditto.test`, so targets can share a mail catcher.
 - `t.subscribe(cursor?)` opens subscribeRepos, and `t.recordFrames(label, frames)` adds frames to the comparison, one entry each. Subscriptions close when the scenario ends.
 - `{ quirk: '...' }` on a scenario records a known bug in the reference. Expectations still judge every target, and differences from the reference become notes.
 
