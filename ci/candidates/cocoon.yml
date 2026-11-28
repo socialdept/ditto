@@ -1,0 +1,79 @@
+# Cocoon (github.com/haileyok/cocoon) as the candidate. Pass a fork's build with DITTO_CANDIDATE_IMAGE.
+#
+# A candidate file adds one service named `candidate` that listens on :3000. Labels tell ditto the rest:
+#   ditto.handle-domain  the domain new handles go under (required)
+#   ditto.expectations   where the image keeps its .ditto.yml (default /.ditto.yml)
+# The admin password is DITTO_ADMIN_PASSWORD, the PLC directory http://plc:2582 and the mail catcher mailpit:1025.
+
+services:
+  candidate:
+    image: ${DITTO_CANDIDATE_IMAGE:-ghcr.io/haileyok/cocoon@sha256:03dbe591f9c5548384463f2d79102302cd27972583ffeffe963142152a1ad1f3}
+    init: true
+    hostname: candidate.ditto.test
+    networks: { default: { aliases: [candidate.ditto.test] } }
+    labels:
+      ditto.handle-domain: candidate.ditto.test
+    entrypoint:
+      - sh
+      - -ec
+      - mkdir -p /data/keys; /cocoon create-rotation-key --out /data/keys/rotation.key; /cocoon create-private-jwk --out /data/keys/jwk.key; exec /cocoon run
+    tmpfs: [/data]
+    environment:
+      COCOON_LOG_LEVEL: warn
+      COCOON_ADDR: ':3000'
+      COCOON_DID: did:web:candidate.ditto.test
+      COCOON_HOSTNAME: candidate.ditto.test
+      COCOON_CONTACT_EMAIL: admin@ditto.test
+      COCOON_ROTATION_KEY_PATH: /data/keys/rotation.key
+      COCOON_JWK_PATH: /data/keys/jwk.key
+      COCOON_DB_TYPE: sqlite
+      COCOON_DB_NAME: /data/cocoon.db
+      COCOON_BLOCKSTORE_VARIANT: sqlite
+      COCOON_PLC_URL: http://plc:2582
+      COCOON_REQUIRE_INVITE: 'false'
+      COCOON_ADMIN_PASSWORD: ${DITTO_ADMIN_PASSWORD:?}
+      COCOON_SESSION_SECRET: ${DITTO_CANDIDATE_SECRET:?}
+      # Go's SMTP client sends a password only over TLS or to localhost, so candidate-smtp listens on localhost and
+      # passes the mail on to Mailpit. Cocoon sends mail only when all six are set.
+      COCOON_SMTP_HOST: localhost
+      COCOON_SMTP_PORT: '2525'
+      COCOON_SMTP_USER: ditto
+      COCOON_SMTP_PASS: ditto
+      COCOON_SMTP_EMAIL: candidate@ditto.test
+      COCOON_SMTP_NAME: ditto candidate
+    depends_on:
+      plc: { condition: service_started }
+      mailpit: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, curl, -fsS, -o, /dev/null, http://127.0.0.1:3000/xrpc/_health]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+      start_interval: 2s
+
+  candidate-smtp:
+    image: oven/bun:1.3.14-alpine
+    network_mode: service:candidate
+    environment: { PORT: '2525', TO: mailpit, TO_PORT: '1025' }
+    command:
+      - bun
+      - -e
+      - |
+        const [to, port] = [process.env.TO, Number(process.env.TO_PORT)]
+        Bun.listen({ hostname: '127.0.0.1', port: Number(process.env.PORT), socket: {
+          open(client) {
+            client.data = { held: [] }
+            Bun.connect({ hostname: to, port, socket: {
+              open(far) { client.data.far = far; for (const b of client.data.held) far.write(b); client.data.held = [] },
+              data(far, b) { client.write(b) },
+              close() { client.end() },
+              error() { client.end() },
+            } }).catch(() => client.end())
+          },
+          data(client, b) { client.data.far ? client.data.far.write(b) : client.data.held.push(Buffer.from(b)) },
+          close(client) { client.data.far?.end() },
+          error(client) { client.data.far?.end() },
+        } })
+    depends_on:
+      candidate: { condition: service_started, restart: true }

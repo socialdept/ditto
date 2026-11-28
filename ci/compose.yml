@@ -1,0 +1,91 @@
+# The network `ditto ci` runs: the reference PDS, a partner reference PDS for migration, a PLC directory and a Mailpit
+# mail catcher. The candidate comes from its own compose file, which adds a service named `candidate`. See
+# candidates/cocoon.yml. Plain HTTP between containers, no host ports. Secrets are made fresh for each run.
+
+x-health: &health
+  interval: 60s
+  timeout: 5s
+  retries: 3
+  start_period: 180s
+  start_interval: 2s
+
+x-pds: &pds
+  image: ghcr.io/bluesky-social/pds:0.4.5044@sha256:26ac2c219014bed23e68db7fd37df10766bf6733cb2269e457f9a57d2d5b1fbc
+  init: true
+  depends_on:
+    plc: { condition: service_started }
+    mailpit: { condition: service_healthy }
+  healthcheck:
+    <<: *health
+    test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:3000/xrpc/_health]
+
+x-pds-env: &pds-env
+  LOG_LEVEL: warn
+  PDS_PORT: '3000'
+  PDS_DID_PLC_URL: http://plc:2582
+  PDS_DATA_DIRECTORY: /data
+  PDS_BLOBSTORE_DISK_LOCATION: /data/blobs
+  PDS_DEV_MODE: 'true'
+  PDS_DISABLE_SSRF_PROTECTION: 'true'
+  PDS_RATE_LIMITS_ENABLED: 'false'
+  PDS_INVITE_REQUIRED: 'false'
+  PDS_ADMIN_PASSWORD: ${DITTO_ADMIN_PASSWORD:?}
+  PDS_EMAIL_SMTP_URL: smtp://mailpit:1025
+  PDS_MODERATION_EMAIL_SMTP_URL: smtp://mailpit:1025
+  # Named, never called: the PDS stores preferences itself but refuses them without an AppView.
+  PDS_BSKY_APP_VIEW_URL: https://appview.ditto.test
+  PDS_BSKY_APP_VIEW_DID: did:web:appview.ditto.test
+
+services:
+  plc-db:
+    image: postgres:16.15-alpine3.24
+    environment: { POSTGRES_USER: plc, POSTGRES_DB: plc, POSTGRES_PASSWORD: plc }
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      <<: *health
+      test: [CMD, pg_isready, -U, plc]
+
+  plc:
+    image: ghcr.io/ashex/atproto-containers/plc@sha256:81fbb967c6f703f21683589d74f230695282c22179c58424783d188402c61033
+    init: true
+    environment:
+      PORT: '2582'
+      ENABLE_MIGRATIONS: 'true'
+      DB_CREDS_JSON: '{"username":"plc","password":"plc","host":"plc-db","port":5432,"database":"plc"}'
+      DB_MIGRATE_CREDS_JSON: '{"username":"plc","password":"plc","host":"plc-db","port":5432,"database":"plc"}'
+    depends_on:
+      plc-db: { condition: service_healthy }
+
+  mailpit:
+    image: axllent/mailpit:v1.33.1
+    environment: { MP_SMTP_AUTH_ACCEPT_ANY: '1', MP_SMTP_AUTH_ALLOW_INSECURE: '1', MP_MAX_MESSAGES: '5000' }
+
+  ref:
+    <<: *pds
+    hostname: ref.ditto.test
+    networks: { default: { aliases: [ref.ditto.test] } }
+    tmpfs: [/data]
+    environment:
+      <<: *pds-env
+      PDS_HOSTNAME: ref.ditto.test
+      PDS_SERVICE_DID: did:web:ref.ditto.test
+      PDS_SERVICE_HANDLE_DOMAINS: .ref.ditto.test
+      PDS_EMAIL_FROM_ADDRESS: ref@ditto.test
+      PDS_MODERATION_EMAIL_ADDRESS: moderation@ditto.test
+      PDS_JWT_SECRET: ${DITTO_REF_JWT_SECRET:?}
+      PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX: ${DITTO_REF_ROTATION_KEY:?}
+
+  partner:
+    <<: *pds
+    hostname: partner.ditto.test
+    networks: { default: { aliases: [partner.ditto.test] } }
+    tmpfs: [/data]
+    environment:
+      <<: *pds-env
+      PDS_HOSTNAME: partner.ditto.test
+      PDS_SERVICE_DID: did:web:partner.ditto.test
+      PDS_SERVICE_HANDLE_DOMAINS: .partner.ditto.test
+      PDS_EMAIL_FROM_ADDRESS: partner@ditto.test
+      PDS_MODERATION_EMAIL_ADDRESS: moderation@ditto.test
+      PDS_JWT_SECRET: ${DITTO_PARTNER_JWT_SECRET:?}
+      PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX: ${DITTO_PARTNER_ROTATION_KEY:?}

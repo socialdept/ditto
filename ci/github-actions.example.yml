@@ -1,0 +1,41 @@
+# Runs ditto against a PDS on every push and pull request. Copy it into the PDS repo as .github/workflows/ditto.yml.
+# The PDS's Dockerfile copies its .ditto.yml to /.ditto.yml, so known failures travel with the build. A PDS other than
+# Cocoon also needs its own candidate compose file in the repo, passed as the path in place of `cocoon`.
+
+name: ditto
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the PDS
+        run: docker build -t pds-under-test .
+
+      - uses: actions/checkout@v4
+        with:
+          repository: OWNER/ditto
+          path: ditto
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install ditto
+        working-directory: ditto
+        run: bun install --frozen-lockfile
+
+      - name: Run ditto
+        working-directory: ditto
+        run: bun src/cli.ts ci cocoon --image pds-under-test --junit reports/ditto.xml
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ditto
+          path: ditto/reports/

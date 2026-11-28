@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { untarOne } from './atmos.ts'
+import { untarOne } from './docker.ts'
 
 test('untarOne reads the file docker cp streams out', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ditto-'))

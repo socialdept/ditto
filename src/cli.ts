@@ -6,6 +6,8 @@ import { mkdir, rm } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { atmosTargets } from './atmos.ts'
+import { candidateFile, down, logs, targets as ciTargets, up, type Network } from './ci.ts'
+import { docker } from './docker.ts'
 import { baseline, loadExpectations, scenarioMatches, type Expectation } from './expectations.ts'
 import { junit } from './junit.ts'
 import { details, line, summary, unused } from './report.ts'
@@ -22,8 +24,10 @@ const HANDOFF = 'reports/.handoff.json'
 const usage = `Usage: ditto <command> [options]
 
 Commands:
-  run     Run scenarios against the reference and every candidate
-  list    List the scenarios and their ids
+  run              Run scenarios against the reference and every candidate
+  ci <candidate>   Start a throwaway network with the candidate, run the scenarios on it, and remove it.
+                   The candidate is a built-in name (cocoon) or a compose file. Needs only Docker
+  list             List the scenarios and their ids
 
 Options:
   --atmos <sandbox>              Take targets from an Atmosfera sandbox and run on its network
@@ -38,7 +42,12 @@ Options:
   --json <file>                  Write the full results, every call included, to this file
   --junit <file>                 Write JUnit XML for CI, one test case per scenario and candidate
   --timings                      Show response times per method, reference against each candidate
-  --verbose                      Show notes, accepted differences and known failures as well`
+  --verbose                      Show notes, accepted differences and known failures as well
+
+ci options:
+  --image <image>                The candidate image to test, such as a fork's build
+  --logs <file>                  Where a failed run writes every service's log (default reports/ci-<project>.log)
+  --keep                         Leave the network running after the run, to look into it`
 
 const { values, positionals } = parseArgs({
   args: Bun.argv.slice(2),
@@ -57,6 +66,9 @@ const { values, positionals } = parseArgs({
     junit: { type: 'string' },
     timings: { type: 'boolean' },
     verbose: { type: 'boolean' },
+    image: { type: 'string' },
+    logs: { type: 'string' },
+    keep: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
 })
@@ -88,22 +100,42 @@ async function attachExpectations(targets: TargetsFile) {
   }
 }
 
-/** Runs this same command again in a container on the sandbox's network, where the PDSes are reachable by name. */
-async function inNetwork(network: string, targets: TargetsFile): Promise<number> {
-  const drop = new Set(['--atmos', '--expectations', '--write-expectations'])
-  const args = Bun.argv.slice(2).filter((a, i, all) => !drop.has(a) && !drop.has(all[i - 1]!) && ![...drop].some((d) => a.startsWith(`${d}=`)))
+/** Options the host handles itself, which the run inside the container does not get. */
+const HOST_VALUES = new Set(['--atmos', '--expectations', '--write-expectations', '--image', '--logs'])
+const HOST_FLAGS = new Set(['--keep'])
+
+/** This command's arguments as a plain `run` inside the container. */
+function runArgs(): string[] {
+  const all = Bun.argv.slice(2)
+  const out: string[] = []
+  const skip = new Set(positionals.map((p) => all.indexOf(p)))
+  for (let i = 0; i < all.length; i++) {
+    const a = all[i]!
+    if (skip.has(i) || HOST_FLAGS.has(a) || [...HOST_VALUES].some((d) => a.startsWith(`${d}=`))) continue
+    if (HOST_VALUES.has(a)) {
+      i++
+      continue
+    }
+    out.push(a)
+  }
+  return ['run', ...out]
+}
+
+/** Runs the scenarios in a container on the network, where the PDSes are reachable by name. */
+async function inNetwork(network: string, targets: TargetsFile, name?: string): Promise<number> {
+  const args = runArgs()
   if (values['write-expectations']) args.push('--json', HANDOFF)
   // The container sees the repo at /ditto, so output files must be inside it.
   for (const flag of ['--json', '--junit']) {
     const i = args.indexOf(flag)
     if (i < 0 || args[i + 1] === HANDOFF) continue
     const path = resolve(args[i + 1]!)
-    if (!path.startsWith(`${root}/`)) throw new Error(`With --atmos, ${flag} must name a file inside ${root}.`)
+    if (!path.startsWith(`${root}/`)) throw new Error(`${flag} must name a file inside ${root}, which the run's container sees.`)
     args[i + 1] = relative(root, path)
   }
   const tty = process.stdout.isTTY
   const proc = Bun.spawn(
-    ['docker', 'run', '--rm', '-i', ...(tty ? ['-t'] : []), '--network', network, '-v', `${root}:/ditto`, '-w', '/ditto', '-e', 'DITTO_TARGETS', '-e', `NO_COLOR=${tty ? '' : '1'}`, BUN_IMAGE, 'bun', 'src/cli.ts', ...args],
+    ['docker', 'run', '--rm', '-i', ...(tty ? ['-t'] : []), ...(name ? ['--name', name] : []), '--network', network, '-v', `${root}:/ditto`, '-w', '/ditto', '-e', 'DITTO_TARGETS', '-e', `NO_COLOR=${tty ? '' : '1'}`, BUN_IMAGE, 'bun', 'src/cli.ts', ...args],
     { env: { ...process.env, DITTO_TARGETS: JSON.stringify(targets) }, stdio: ['inherit', 'inherit', 'inherit'] },
   )
   const code = await proc.exited
@@ -144,6 +176,13 @@ async function main(): Promise<number> {
     for (const s of scenarios) console.log(`${s.kind.padEnd(5)}  ${s.id}`)
     console.log(`\n${scenarios.length} scenarios`)
     return 0
+  }
+  if (command === 'ci') {
+    if (!scenarios.length) {
+      console.error('No scenarios match.')
+      return 1
+    }
+    return ci(positionals[1])
   }
   if (command !== 'run') {
     console.error(`Unknown command "${command}".\n\n${usage}`)
@@ -214,6 +253,50 @@ async function main(): Promise<number> {
 
   const failed = results.some((r) => r.broken || r.candidates.some((c) => c.verdict === 'fail' || c.verdict === 'xpass'))
   return failed ? 1 : 0
+}
+
+async function ci(arg: string | undefined): Promise<number> {
+  if (!arg) {
+    console.error('Name the candidate: a built-in name such as cocoon, or a compose file.')
+    return 1
+  }
+  const file = candidateFile(arg)
+  let net: Network | undefined
+  // One teardown, however many ways the run ends: the run finishing, a signal, or the run container being removed.
+  let finishing: Promise<number> | undefined
+  const finish = (code: number) => (finishing ??= teardown(code))
+  const teardown = async (code: number) => {
+    if (!net) return code
+    // The run's own container is on the network too, and the network cannot be removed while it is.
+    await docker(['rm', '-f', `${net.project}-run`])
+    if (code !== 0) {
+      const path = resolve(values.logs ?? join(root, `reports/${net.project}.log`))
+      await mkdir(dirname(path), { recursive: true })
+      await logs(net, path)
+      console.log(`Service logs written to ${shown(path)}`)
+    }
+    if (values.keep) console.log(`${net.project} is still running. Remove it with: docker compose -p ${net.project} down -v`)
+    else await down(net)
+    return code
+  }
+  // A second signal while the network comes down is ignored, so the teardown always finishes.
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(signal, () => {
+      if (finishing) return
+      console.log(`\nStopped. Removing ${net?.project ?? 'the network'}.`)
+      void finish(130).then((c) => process.exit(c))
+    })
+  }
+  try {
+    net = await up(file, values.image)
+    const targets = await ciTargets(net)
+    await attachExpectations(targets)
+    return await finish(await inNetwork(net.network, targets, `${net.project}-run`))
+  } catch (err) {
+    net ??= (err as { network?: Network }).network
+    console.error((err as Error).message)
+    return finish(1)
+  }
 }
 
 try {
