@@ -1,0 +1,119 @@
+// Scenarios and the context they run with. A scenario states what the protocol expects. It runs against the
+// reference first: if the reference disagrees with the scenario, the scenario is wrong, not the reference.
+
+import { checkResponse, type LexiconProblem } from './lexicon.ts'
+import type { Target } from './targets.ts'
+import { Xrpc, type CallOptions, type Response } from './xrpc.ts'
+
+export type Kind = 'happy' | 'sad'
+export type Need = 'admin'
+
+export type Scenario = {
+  suite: string
+  title: string
+  kind: Kind
+  needs?: Need[]
+  run: (t: Context) => Promise<void>
+}
+
+export type Suite = { name: string; scenarios: Scenario[] }
+
+type Body = Omit<Scenario, 'suite' | 'kind' | 'title'>
+type Def = { title: string; kind: Kind } & Body
+
+export const happy = (title: string, run: Scenario['run'], opts: Omit<Body, 'run'> = {}): Def => ({ title, kind: 'happy', run, ...opts })
+export const sad = (title: string, run: Scenario['run'], opts: Omit<Body, 'run'> = {}): Def => ({ title, kind: 'sad', run, ...opts })
+
+export function suite(name: string, defs: Def[]): Suite {
+  return { name, scenarios: defs.map((d) => ({ ...d, suite: name })) }
+}
+
+export class ExpectationFailed extends Error {}
+
+export type Session = { did: string; handle: string; email: string; password: string; accessJwt: string; refreshJwt: string }
+
+export type Call = Response & { label: string; ignore?: string[]; lexicon?: LexiconProblem }
+
+type StepOptions = CallOptions & { label?: string; ignore?: string[] }
+
+export class Context {
+  readonly calls: Call[] = []
+  private xrpc: Xrpc
+
+  /**
+   * @param tag Short text unique to this run and scenario, shared by every target, so names line up in the diff.
+   */
+  constructor(
+    readonly target: Target,
+    readonly tag: string,
+  ) {
+    this.xrpc = new Xrpc(target)
+  }
+
+  // Names
+
+  /** A handle unique to this run, the same local part on every target. */
+  handle(name: string) {
+    return `${name.slice(0, 8)}${this.tag}.${this.target.handleDomain}`
+  }
+
+  email(name: string) {
+    return `${name}-${this.tag}@ditto.test`
+  }
+
+  password(name: string) {
+    return `pw-${name}-${this.tag}`
+  }
+
+  // Calls
+
+  query(nsid: string, opts: StepOptions = {}) {
+    return this.record(this.xrpc.query(nsid, opts), opts)
+  }
+
+  procedure(nsid: string, opts: StepOptions = {}) {
+    return this.record(this.xrpc.procedure(nsid, opts), opts)
+  }
+
+  private async record(pending: Promise<Response>, opts: StepOptions): Promise<Call> {
+    const res = await pending
+    const call: Call = { ...res, label: opts.label ?? res.nsid, ignore: opts.ignore, lexicon: checkResponse(res) }
+    this.calls.push(call)
+    return call
+  }
+
+  admin(): CallOptions['auth'] {
+    if (!this.target.adminPassword) throw new ExpectationFailed(`${this.target.name} has no admin password.`)
+    return { basic: ['admin', this.target.adminPassword] }
+  }
+
+  // Expectations
+
+  ok(res: Call, why = ''): Call {
+    if (res.status < 200 || res.status >= 300) {
+      throw new ExpectationFailed(`${res.label}: expected success${why ? ` (${why})` : ''}, got ${res.status} ${res.error ?? ''} ${res.message ?? ''}`.trim())
+    }
+    return res
+  }
+
+  fails(res: Call, status: number, error?: string): Call {
+    if (res.status !== status || (error && res.error !== error)) {
+      throw new ExpectationFailed(`${res.label}: expected ${status}${error ? ` ${error}` : ''}, got ${res.status} ${res.error ?? ''} ${res.message ?? ''}`.trim())
+    }
+    return res
+  }
+
+  check(condition: unknown, message: string) {
+    if (!condition) throw new ExpectationFailed(message)
+  }
+
+  // Shared steps
+
+  async createAccount(name: string, extra: Record<string, unknown> = {}): Promise<Session> {
+    const handle = this.handle(name)
+    const email = this.email(name)
+    const password = this.password(name)
+    const res = this.ok(await this.procedure('com.atproto.server.createAccount', { label: `create ${name}`, body: { handle, email, password, ...extra } }))
+    return { did: res.body.did, handle: res.body.handle, email, password, accessJwt: res.body.accessJwt, refreshJwt: res.body.refreshJwt }
+  }
+}

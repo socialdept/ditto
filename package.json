@@ -1,0 +1,24 @@
+{
+  "name": "ditto",
+  "description": "Runs the same scenarios against the reference PDS and another PDS, and reports where they differ",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "ditto": "src/cli.ts"
+  },
+  "scripts": {
+    "ditto": "bun src/cli.ts",
+    "test": "bun test src",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@atproto/api": "^0.32.9",
+    "@atproto/crypto": "^0.5.8",
+    "@atproto/lexicon": "^0.7.22",
+    "@atproto/repo": "^0.11.8"
+  }
+}

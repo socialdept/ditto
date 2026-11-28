@@ -1,0 +1,45 @@
+// Checks responses against the reference implementation's own lexicons, from @atproto/api.
+
+import { lexicons } from '@atproto/api'
+import { jsonToLex } from '@atproto/lexicon'
+import type { Response } from './xrpc.ts'
+
+/** Error names any XRPC method may return without declaring them. */
+export const GENERIC_ERRORS = new Set([
+  'InvalidRequest',
+  'ExpiredToken',
+  'InvalidToken',
+  'AuthenticationRequired',
+  'AuthRequired',
+  'Forbidden',
+  'NotFound',
+  'PayloadTooLarge',
+  'UpstreamFailure',
+  'NotEnoughResources',
+  'InternalServerError',
+  'MethodNotImplemented',
+  'UpstreamTimeout',
+  'RateLimitExceeded',
+])
+
+export type LexiconProblem = { kind: 'output' | 'error-name' | 'unknown-method'; detail: string }
+
+export function checkResponse(res: Response): LexiconProblem | undefined {
+  const def = lexicons.getDef(res.nsid) as { type?: string; errors?: { name: string }[]; output?: { encoding?: string } } | undefined
+  if (!def) return res.status >= 400 ? undefined : { kind: 'unknown-method', detail: `${res.nsid} is not in the lexicons.` }
+
+  if (res.status >= 400) {
+    if (!res.error) return undefined
+    const declared = (def.errors ?? []).map((e) => e.name)
+    if (GENERIC_ERRORS.has(res.error) || declared.includes(res.error)) return undefined
+    return { kind: 'error-name', detail: `${res.error} is not declared by ${res.nsid}. Declared: ${declared.join(', ') || 'none'}.` }
+  }
+
+  if (def.output?.encoding !== 'application/json' || res.body === undefined) return undefined
+  try {
+    lexicons.assertValidXrpcOutput(res.nsid, jsonToLex(res.body))
+  } catch (err) {
+    return { kind: 'output', detail: (err as Error).message }
+  }
+  return undefined
+}
