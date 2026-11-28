@@ -130,7 +130,15 @@ The format borrows from existing conformance suites: strict expected failures fr
 | `sync.firehose` | subscribeRepos events after account creation, writes, applyWrites and takedowns, signed commits, the since chain, cursor replay, FutureCursor. |
 | `admin.accounts`, `admin.moderation`, `admin.invites` | Admin account changes, repo, record and blob takedowns, invite codes. |
 
-OAuth and account migration are not covered yet.
+| `migration.account` | Moving an account in from another PDS and out to one: service auth, createAccount with the existing DID, importRepo, missing blobs, the PLC update signed with an emailed code, activate and deactivate. Then a write on the new PDS, verified against the DID's new key. Also refusals of createAccount without service auth or with a token for another method or service. |
+
+OAuth is not covered yet.
+
+### The partner PDS
+
+Migration needs a second PDS. A second reference PDS in the sandbox becomes the **partner**: never a candidate, it is the other end of each move, so every move has the reference implementation on one side. With `--targets`, name it with `"partner"` beside `"reference"`. Scenarios that need it declare `{ needs: ['partner'] }` and are skipped without one.
+
+In a scenario, `t.partner` is a context for the partner PDS. Its calls join the transcript as setup steps labelled `partner …`, so only their status and error are compared. Its handles carry a short code for the target they belong to, since every target's run shares the partner.
 
 ## Writing scenarios
 
@@ -161,7 +169,8 @@ export default suite('server.sessions', [
 - Pass `ignore: ['contact']` on a call for body paths that may differ by configuration.
 - `setup: true` on a call compares only its status and error. `quiet: true` leaves it out of the comparison, for calls whose number depends on the server's data, such as paging to the end of listRepos.
 - `t.signingKey(did)` reads the DID's key from the PLC directory. Mark such a scenario with `{ needs: ['plc'] }`.
-- `t.mailMark(address)` before a request and `t.mailCode(address, mark, /subject/)` after it read the emailed code from the sandbox's mail service, waiting up to 60 s. Codes are found with the candidate's `mail.codes`, or the reference format. Mark such a scenario with `{ needs: ['mail'] }`. Each target's addresses use their own domain, `<target>.ditto.test`, so targets can share a mail catcher.
+- `t.mailMark(address)` before a request and `t.mailCode(address, mark, /subject/)` after it read the emailed code from the sandbox's mail service, waiting up to 60 s. Codes are found with the candidate's `mail.codes`, or the reference format. Mark such a scenario with `{ needs: ['mail'] }`.
+- `t.partner` is the partner PDS's context, for scenarios marked `{ needs: ['partner'] }`. See [The partner PDS](#the-partner-pds). Each target's addresses use their own domain, `<target>.ditto.test`, so targets can share a mail catcher.
 - `t.subscribe(cursor?)` opens subscribeRepos, and `t.recordFrames(label, frames)` adds frames to the comparison, one entry each. Subscriptions close when the scenario ends.
 - `{ quirk: '...' }` on a scenario records a known bug in the reference. Expectations still judge every target, and differences from the reference become notes.
 
