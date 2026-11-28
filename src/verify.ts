@@ -1,6 +1,7 @@
 // Checks a PDS's sync output with the reference implementation's own repo code.
 
 import { parseCid } from '@atproto/lex-data'
+import { verifySignature } from '@atproto/crypto'
 import { decode } from '@atproto/lex-cbor'
 import { readCar, verifyCommitSig, verifyProofs, verifyRepoCar, type Commit } from '@atproto/repo'
 
@@ -62,6 +63,21 @@ export async function verifyCommitFrame(body: Record<string, any>, signingKey: s
       if ((op.action === 'create' || op.action === 'update') && !blocks.has(op.cid)) return { ok: false, error: `The block for ${op.path} is not in the frame.` }
     }
     return { ok: true }
+  } catch (err) {
+    return { ok: false, error: (err as Error).message }
+  }
+}
+
+/** Decodes a service-auth JWT and checks its ES256K or ES256 signature against the DID's key. */
+export async function verifyServiceJwt(jwt: string, signingKey: string): Promise<{ ok: true; header: Record<string, any>; payload: Record<string, any> } | { ok: false; error: string }> {
+  const parts = jwt.split('.')
+  if (parts.length !== 3) return { ok: false, error: 'The token is not a JWT.' }
+  try {
+    const [header, payload] = parts.slice(0, 2).map((p) => JSON.parse(Buffer.from(p, 'base64url').toString()))
+    const data = new TextEncoder().encode(`${parts[0]}.${parts[1]}`)
+    const sig = new Uint8Array(Buffer.from(parts[2]!, 'base64url'))
+    const ok = await verifySignature(signingKey, data, sig, { jwtAlg: header.alg })
+    return ok ? { ok: true, header, payload } : { ok: false, error: 'The signature does not verify.' }
   } catch (err) {
     return { ok: false, error: (err as Error).message }
   }

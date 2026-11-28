@@ -29,7 +29,7 @@ Options:
   --candidate <name>             Compare only this candidate (repeatable)
   --expectations [name=]<file>   A candidate's .ditto.yml. The name can be left out when there is one candidate.
   --write-expectations <file>    Add a fail entry for every scenario the candidate fails, keeping existing entries
-  --suite <prefix>               Only suites whose name starts with this, such as server.sessions
+  --suite <prefix>               Only suites whose name starts with this, such as server.sessions. Repeatable
   --grep <text>                  Only scenarios whose title contains this
   --kind <happy|sad>             Only happy or only sad paths
   --concurrency <n>              Scenarios run at once (default 4)
@@ -45,7 +45,7 @@ const { values, positionals } = parseArgs({
     candidate: { type: 'string', multiple: true },
     expectations: { type: 'string', multiple: true },
     'write-expectations': { type: 'string' },
-    suite: { type: 'string' },
+    suite: { type: 'string', multiple: true },
     grep: { type: 'string' },
     kind: { type: 'string' },
     concurrency: { type: 'string' },
@@ -64,7 +64,7 @@ async function allScenarios(): Promise<Scenario[]> {
 
 function selected(all: Scenario[]) {
   return all
-    .filter((s) => !values.suite || s.suite.startsWith(values.suite))
+    .filter((s) => !values.suite?.length || values.suite.some((p) => s.suite.startsWith(p)))
     .filter((s) => !values.grep || s.title.toLowerCase().includes(values.grep.toLowerCase()))
     .filter((s) => !values.kind || s.kind === values.kind)
 }
