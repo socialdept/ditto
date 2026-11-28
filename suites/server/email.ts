@@ -7,6 +7,7 @@ const RESET = /reset/i
 const UPDATE = /update|change/i
 const DELETE = /delet/i
 const PLC = /plc/i
+const SIGNIN = /sign|code/i
 
 /** Confirms the account's email through the emailed code. */
 async function confirm(t: Context, s: Session) {
@@ -123,6 +124,25 @@ export default suite('server.email', [
       await t.mailCode(s.email, mark, DELETE)
       t.fails(await t.procedure('com.atproto.server.deleteAccount', { body: { did: s.did, password: s.password, token: 'AAAAA-BBBBB' } }), 400)
       t.ok(await t.query('com.atproto.sync.getRepoStatus', { label: 'getRepoStatus after the refusal', query: { did: s.did } }))
+    },
+    mail,
+  ),
+
+  happy(
+    'email sign-in codes are asked for, sent and accepted',
+    async (t) => {
+      // How MOOver signs in to a PDS with email 2FA, such as bsky.social: a sign-in without the code makes the PDS send it.
+      const s = await t.createAccount('twofa')
+      await confirm(t, s)
+      const mark = await t.mailMark(s.email)
+      t.ok(await t.procedure('com.atproto.server.requestEmailUpdate', { auth: { bearer: s.accessJwt } }))
+      const token = await t.mailCode(s.email, mark, UPDATE)
+      t.ok(await t.procedure('com.atproto.server.updateEmail', { label: 'turn on email sign-in codes', auth: { bearer: s.accessJwt }, body: { email: s.email, emailAuthFactor: true, token } }))
+      const signin = await t.mailMark(s.email)
+      t.fails(await t.procedure('com.atproto.server.createSession', { label: 'createSession without the code', body: { identifier: s.handle, password: s.password } }), 401, 'AuthFactorTokenRequired')
+      const code = await t.mailCode(s.email, signin, SIGNIN)
+      t.fails(await t.procedure('com.atproto.server.createSession', { label: 'createSession with a wrong code', body: { identifier: s.handle, password: s.password, authFactorToken: 'AAAAA-BBBBB' } }), 400, 'InvalidToken')
+      t.ok(await t.procedure('com.atproto.server.createSession', { label: 'createSession with the code', body: { identifier: s.did, password: s.password, authFactorToken: code } }))
     },
     mail,
   ),
