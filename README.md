@@ -39,11 +39,15 @@ Options:
 | Option | Meaning |
 | --- | --- |
 | `--candidate <name>` | Compare only this candidate. Repeatable. |
-| `--suite <prefix>` | Only suites whose name starts with this, such as `server.sessions`. |
+| `--suite <prefix>` | Only suites whose name starts with this, such as `server.sessions`. Repeatable. |
 | `--grep <text>` | Only scenarios whose title contains this. |
 | `--kind happy\|sad` | Only happy paths or only sad paths. |
 | `--json <file>` | Write the full results, every normalized call included. |
+| `--junit <file>` | Write JUnit XML for CI: one test suite per candidate, one test case per scenario. Fail, xpass and scenarios the reference disagrees with are failures, skip and xfail are skipped, drift passes with its findings in the output. |
+| `--timings` | Show each method's median and 95th percentile response time, reference against each candidate. |
 | `--verbose` | Show notes as well as drift and failures. |
+
+With `--atmos`, files given to `--json` and `--junit` must be inside the ditto folder, which the container mounts.
 
 `bun src/cli.ts list` lists the scenarios. The run exits with 1 when any candidate fails or any scenario disagrees with the reference.
 
@@ -105,6 +109,20 @@ A `fail` entry with a `match` only covers failures it matches. A scenario that f
 
 The format borrows from existing conformance suites: strict expected failures from pytest's `xfail(strict=True)`, a required reason and trailing wildcards from Chromium's TestExpectations, per-finding granularity from the web-platform-tests expectation metadata, and skipping unimplemented cases from Autobahn's `exclude-cases`.
 
+## Suites
+
+| Suite | Covers |
+| --- | --- |
+| `server.accounts`, `server.sessions` | Account creation, sign-in, refresh, sign-out, describeServer. |
+| `server.identity` | Service-auth tokens, checked against the DID's key, and handle resolution and changes. |
+| `server.lifecycle` | App passwords, checkAccountStatus, deactivation and activation. |
+| `repo.records`, `repo.writes`, `repo.blobs` | Record reads and writes, applyWrites, swaps, validation, blobs. |
+| `sync.repo` | getRepo CARs and getRecord proofs, verified with `@atproto/repo`, plus getBlocks, getLatestCommit, getRepoStatus, listRepos. |
+| `sync.firehose` | subscribeRepos events after account creation, writes, applyWrites and takedowns, signed commits, the since chain, cursor replay, FutureCursor. |
+| `admin.accounts`, `admin.moderation`, `admin.invites` | Admin account changes, repo, record and blob takedowns, invite codes. |
+
+Email flows (confirmation, password reset, email changes) and OAuth are not covered yet.
+
 ## Writing scenarios
 
 Suites live in `suites/`, one file per area, each exporting a `suite`:
@@ -132,6 +150,10 @@ export default suite('server.sessions', [
 - `t.createAccount(name)` creates an account and returns its session.
 - `t.admin()` gives admin auth for `com.atproto.admin.*` calls. Mark such a scenario with `{ needs: ['admin'] }`.
 - Pass `ignore: ['contact']` on a call for body paths that may differ by configuration.
+- `setup: true` on a call compares only its status and error. `quiet: true` leaves it out of the comparison, for calls whose number depends on the server's data, such as paging to the end of listRepos.
+- `t.signingKey(did)` reads the DID's key from the PLC directory. Mark such a scenario with `{ needs: ['plc'] }`.
+- `t.subscribe(cursor?)` opens subscribeRepos, and `t.recordFrames(label, frames)` adds frames to the comparison, one entry each. Subscriptions close when the scenario ends.
+- `{ quirk: '...' }` on a scenario records a known bug in the reference. Expectations still judge every target, and differences from the reference become notes.
 
 Keep expectations to what the protocol requires, and let the comparison catch everything else. A status code is an expectation. The exact error name the reference picked is left to the comparison, unless the lexicon declares it.
 
