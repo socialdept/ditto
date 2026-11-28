@@ -3,7 +3,9 @@
 // entry gives a reason, patterns may end in *), WPT's per-subtest expectations (an entry can forgive single findings,
 // not a whole scenario) and Autobahn's excluded cases (skip what the candidate does not implement).
 
+import { dirname, resolve } from 'node:path'
 import type { Finding } from './compare.ts'
+import { parseSignIn, type SignInDef } from './sign-in.ts'
 
 export type Status = 'fail' | 'differs' | 'skip'
 
@@ -36,21 +38,24 @@ export type ExpectationSet = {
   expectations: Expectation[]
   /** Regular expressions for the codes this PDS emails, from mail.codes. The first match in a message is the code. */
   codes?: string[]
+  /** How ditto gets through this PDS's OAuth sign-in and consent pages, from oauth. */
+  signIn?: SignInDef
 }
 
 /** The reference PDS's codes: two groups of five letters and digits, such as ABCDE-12345. */
 export const DEFAULT_CODES = ['\\b[A-Z0-9]{5}-[A-Z0-9]{5}\\b']
 
-const TOP_KEYS = ['expectations', 'mail']
+const TOP_KEYS = ['expectations', 'mail', 'oauth']
 
 const STATUSES: Status[] = ['fail', 'differs', 'skip']
 const MATCH_KEYS = ['label', 'path', 'detail']
 
 export function parseExpectations(text: string, source: string): ExpectationSet {
-  const data = Bun.YAML.parse(text) as { expectations?: unknown; mail?: { codes?: unknown } } | null
+  const data = Bun.YAML.parse(text) as { expectations?: unknown; mail?: { codes?: unknown }; oauth?: unknown } | null
   const unknownTop = Object.keys(data ?? {}).filter((k) => !TOP_KEYS.includes(k))
   if (unknownTop.length) throw new Error(`${source}: unknown keys ${unknownTop.join(', ')}. Use ${TOP_KEYS.join(', ')}.`)
   const codes = parseCodes(data?.mail, source)
+  const signIn = parseSignIn(data?.oauth, source)
   const list = data?.expectations ?? []
   if (!Array.isArray(list)) throw new Error(`${source}: expectations must be a list.`)
   const expectations = list.map((raw, i) => {
@@ -71,7 +76,7 @@ export function parseExpectations(text: string, source: string): ExpectationSet 
     }
     return e
   })
-  return { source, expectations, ...(codes ? { codes } : {}) }
+  return { source, expectations, ...(codes ? { codes } : {}), ...(signIn ? { signIn } : {}) }
 }
 
 function parseCodes(mail: { codes?: unknown } | undefined, source: string): string[] | undefined {
@@ -94,7 +99,14 @@ function parseCodes(mail: { codes?: unknown } | undefined, source: string): stri
 export async function loadExpectations(path: string): Promise<ExpectationSet> {
   const file = Bun.file(path)
   if (!(await file.exists())) throw new Error(`No expectations file at ${path}.`)
-  return parseExpectations(await file.text(), path)
+  const set = parseExpectations(await file.text(), path)
+  // A sign-in module's path is relative to the .ditto.yml. Its source travels with the set.
+  if (set.signIn && 'module' in set.signIn) {
+    const module = Bun.file(resolve(dirname(path), set.signIn.module))
+    if (!(await module.exists())) throw new Error(`${path}: oauth.sign-in names ${set.signIn.module}, but there is no file there.`)
+    set.signIn.code = await module.text()
+  }
+  return set
 }
 
 export function scenarioMatches(pattern: string, id: string) {
@@ -134,6 +146,11 @@ export function baseline(existing: ExpectationSet | undefined, failing: string[]
     'expectations:',
   ]
   if (existing?.codes) lines.splice(lines.length - 1, 0, 'mail:', `  codes: ${JSON.stringify(existing.codes)}`, '')
+  if (existing?.signIn) {
+    const { code: _, ...signIn } = existing.signIn as { code?: string }
+    const oauth = 'module' in signIn ? { 'sign-in': (signIn as { module: string }).module } : { 'sign-in': (signIn as { steps: unknown }).steps, ...((signIn as { callback?: string }).callback ? { callback: (signIn as { callback?: string }).callback } : {}) }
+    lines.splice(lines.length - 1, 0, `oauth: ${JSON.stringify(oauth)}`, '')
+  }
   for (const e of all) {
     lines.push(`  - scenario: ${e.scenario}`, `    status: ${e.status}`, `    reason: ${JSON.stringify(e.reason)}`)
     if (e.bug) lines.push(`    bug: ${e.bug}`)

@@ -1,11 +1,11 @@
 // An atproto OAuth client for scenarios: a loopback client with DPoP-bound tokens and PKCE, as a native app signs in.
 // The protocol calls (PAR, token, revoke, resource calls) are recorded and compared. Signing in and consenting go
-// through each server's own pages, which no spec describes, so a sign-in driver per implementation does that part
+// through each server's own pages, which no spec describes, so the PDS declares how (see sign-in.ts). That part runs
 // unrecorded and hands back the authorization code.
 
 import { createHash } from 'node:crypto'
 import type { Call, Context, Session } from './scenario.ts'
-import type { Target } from './targets.ts'
+import { signIn } from './sign-in.ts'
 
 type Jwk = Record<string, string>
 
@@ -130,9 +130,9 @@ export class OAuth {
 
   /** Signs in and consents through the server's own pages, unrecorded, and returns where it sends the browser back to. */
   async authorize(account: Session, requestUri: string, client = clientId(), consent: 'accept' | 'reject' = 'accept'): Promise<Authorized> {
-    const driver = SIGN_IN[this.t.target.oauthSignIn ?? '']
-    if (!driver) throw new Error(`${this.t.target.name} names no OAuth sign-in driver.`)
-    const back = await driver({ target: this.t.target, issuer: this.issuer, clientId: client, requestUri, account, consent })
+    const def = this.t.target.signIn
+    if (!def) throw new Error(`${this.t.target.name} declares no OAuth sign-in.`)
+    const back = await signIn(def, { url: this.t.target.url, issuer: this.issuer, clientId: client, requestUri, handle: account.handle, did: account.did, password: account.password, consent })
     return { code: back.searchParams.get('code') ?? undefined, state: back.searchParams.get('state') ?? undefined, iss: back.searchParams.get('iss') ?? undefined, error: back.searchParams.get('error') ?? undefined }
   }
 
@@ -150,86 +150,3 @@ export class OAuth {
     return { tokens: res.body as Tokens, back }
   }
 }
-
-// Sign-in drivers. Each walks one implementation's sign-in and consent pages the way a browser would.
-
-type SignIn = (o: { target: Target; issuer: string; clientId: string; requestUri: string; account: Session; consent: 'accept' | 'reject' }) => Promise<URL>
-
-class Browser {
-  private cookies = new Map<string, string>()
-  constructor(private base: string) {}
-
-  async fetch(path: string, init: RequestInit & { headers?: Record<string, string> } = {}) {
-    const cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ')
-    const res = await fetch(new URL(path, this.base), { ...init, redirect: 'manual', headers: { ...init.headers, ...(cookie ? { cookie } : {}) } })
-    for (const c of res.headers.getSetCookie()) {
-      const [pair] = c.split(';')
-      const i = pair!.indexOf('=')
-      this.cookies.set(pair!.slice(0, i).trim(), pair!.slice(i + 1).trim())
-    }
-    return res
-  }
-
-  cookie(name: string) {
-    return this.cookies.get(name)
-  }
-}
-
-/** Where a redirect points, read against the issuer, since the server names its public address. */
-const location = (res: Response, issuer: string) => {
-  const to = res.headers.get('location')
-  if (!to) throw new Error(`Expected a redirect, got ${res.status}.`)
-  return new URL(to, issuer)
-}
-const local = (url: URL) => url.pathname + url.search
-
-/** @atproto/oauth-provider, the reference PDS's sign-in: a page whose script calls a JSON API on the same origin. */
-const atprotoProvider: SignIn = async ({ target, issuer, clientId, requestUri, account, consent }) => {
-  const browser = new Browser(target.url)
-  const page = `/oauth/authorize?${new URLSearchParams({ client_id: clientId, request_uri: requestUri })}`
-  const res = await browser.fetch(page, { headers: { 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'none', 'sec-fetch-dest': 'document' } })
-  if (res.status !== 200) throw new Error(`The authorize page answered ${res.status}.`)
-  const api = async (endpoint: string, body: unknown) => {
-    const r = await browser.fetch(`/@atproto/oauth-provider/~api${endpoint}`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-      headers: {
-        'content-type': 'application/json',
-        origin: new URL(issuer).origin,
-        referer: issuer + page,
-        'sec-fetch-mode': 'same-origin',
-        'sec-fetch-site': 'same-origin',
-        'sec-fetch-dest': 'empty',
-        'x-csrf-token': browser.cookie('csrf-token') ?? '',
-      },
-    })
-    const json = (await r.json().catch(() => ({}))) as any
-    if (r.status >= 400) throw new Error(`${endpoint} answered ${r.status}: ${json.error_description ?? json.error ?? ''}`)
-    return json
-  }
-  const { account: signedIn } = await api('/sign-in', { locale: 'en', username: account.handle, password: account.password, remember: true })
-  const { url } = consent === 'accept' ? await api('/consent', { did: signedIn.did }) : await api('/reject', {})
-  // The redirect page carries the parameters it sends the browser back with.
-  const redirect = new URL(url)
-  const back = new URL(redirect.searchParams.get('redirect_uri') ?? REDIRECT_URI)
-  for (const [k, v] of redirect.searchParams) if (k !== 'redirect_uri' && k !== 'redirect_mode') back.searchParams.set(k, v)
-  return back
-}
-
-/** Cocoon's server-rendered sign-in and consent forms. */
-const cocoon: SignIn = async ({ target, issuer, clientId, requestUri, account, consent }) => {
-  const browser = new Browser(target.url)
-  const form = (body: Record<string, string>) => ({ method: 'POST', body: new URLSearchParams(body).toString(), headers: { 'content-type': 'application/x-www-form-urlencoded' } })
-  const query = new URLSearchParams({ client_id: clientId, request_uri: requestUri })
-  let res = await browser.fetch(`/oauth/authorize?${query}`)
-  if (res.status === 303 || res.status === 302) {
-    const signin = location(res, issuer)
-    res = await browser.fetch(local(signin), form({ username: account.handle, password: account.password, query_params: signin.searchParams.toString() }))
-    res = await browser.fetch(local(location(res, issuer)))
-  }
-  if (res.status !== 200) throw new Error(`The consent page answered ${res.status}.`)
-  res = await browser.fetch('/oauth/authorize', form({ request_uri: requestUri, accept_or_reject: consent }))
-  return location(res, issuer)
-}
-
-export const SIGN_IN: Record<string, SignIn> = { 'atproto-oauth-provider': atprotoProvider, cocoon }

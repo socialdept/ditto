@@ -1,4 +1,4 @@
-import { SIGN_IN } from './oauth.ts'
+import { REFERENCE_SIGN_IN, type SignInDef } from './sign-in.ts'
 import { dirname, resolve } from 'node:path'
 import { loadExpectations, type ExpectationSet } from './expectations.ts'
 import { MAIL_KINDS, type MailKind } from './mail.ts'
@@ -22,10 +22,10 @@ export type Target = {
   /** What kind of catcher `mail` is: mailpit (the default), mailhog, or atmosfera, an Atmosfera sandbox's mail service. */
   mailKind?: MailKind
   /**
-   * How ditto signs in on this PDS's OAuth pages, which no spec describes: atproto-oauth-provider (the reference PDS's
-   * pages, from @atproto/oauth-provider) or cocoon. Without it, the scenarios that need an OAuth sign-in are skipped.
+   * How ditto gets through this PDS's OAuth sign-in pages. The reference and the partner use the reference's own, and
+   * a candidate's comes from oauth in its .ditto.yml. Without one, the scenarios that sign in through OAuth are skipped.
    */
-  oauthSignIn?: string
+  signIn?: SignInDef
   /** Path to the candidate's .ditto.yml, relative to the targets file. */
   expectations?: string
   /** The parsed expectations, filled in when the targets are loaded. */
@@ -52,7 +52,6 @@ export async function loadTargets(path: string): Promise<TargetsFile> {
     t.url = t.url.replace(/\/+$/, '')
     t.handleDomain = t.handleDomain.replace(/^\./, '')
     if (t.mailKind && !MAIL_KINDS.includes(t.mailKind)) throw new Error(`Target ${t.name} has mailKind "${t.mailKind}". Use ${MAIL_KINDS.join(', ')}.`)
-    if (t.oauthSignIn && !(t.oauthSignIn in SIGN_IN)) throw new Error(`Target ${t.name} has oauthSignIn "${t.oauthSignIn}". Use ${Object.keys(SIGN_IN).join(', ')}.`)
     if (t.expectations) t.expectationSet = await loadExpectations(resolve(dirname(path), t.expectations))
   }
   if (!data.targets.some((t) => t.name === data.reference)) {
@@ -65,7 +64,10 @@ export function pick(file: TargetsFile, names?: string[]): { reference: Target; 
   const reference = file.targets.find((t) => t.name === file.reference)!
   const partner = file.partner ? file.targets.find((t) => t.name === file.partner) : undefined
   if (file.partner && !partner) throw new Error(`No target named "${file.partner}" to be the partner.`)
+  reference.signIn = REFERENCE_SIGN_IN
+  if (partner) partner.signIn = REFERENCE_SIGN_IN
   const others = file.targets.filter((t) => t.name !== file.reference && t.name !== file.partner)
+  for (const t of others) t.signIn = t.expectationSet?.signIn
   if (!names?.length) return { reference, partner, candidates: others }
   const candidates = names.map((n) => {
     const t = others.find((o) => o.name === n)

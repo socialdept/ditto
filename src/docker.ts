@@ -1,6 +1,7 @@
 // Docker helpers shared by --atmos and ditto ci: running the docker CLI, and reading a candidate's .ditto.yml out of its
 // running container.
 
+import { posix } from 'node:path'
 import { parseExpectations, type ExpectationSet } from './expectations.ts'
 
 /** The image label that names where a PDS image keeps its .ditto.yml. Without it, ditto looks at /.ditto.yml. */
@@ -33,7 +34,15 @@ export async function fromContainer(project: string, service: string): Promise<E
     if (labelled) throw new Error(`${service}'s image labels ${EXPECTATIONS_LABEL}=${path}, but there is no file there.`)
     return undefined
   }
-  return parseExpectations(untarOne(cp.out), `${service} image ${path}`)
+  const set = parseExpectations(untarOne(cp.out), `${service} image ${path}`)
+  // A sign-in module's path is relative to the .ditto.yml, inside the image.
+  if (set.signIn && 'module' in set.signIn) {
+    const modulePath = posix.resolve(posix.dirname(path), set.signIn.module)
+    const mod = await docker(['cp', `${id}:${modulePath}`, '-'])
+    if (mod.code !== 0) throw new Error(`${service} image ${path}: oauth.sign-in names ${modulePath}, but there is no file there.`)
+    set.signIn.code = untarOne(mod.out)
+  }
+  return set
 }
 
 /** The first file in a tar stream. */
