@@ -22,6 +22,8 @@ export type ScenarioResult = {
   kind: Scenario['kind']
   /** The reference did not meet the scenario's own expectations, so the scenario needs fixing. */
   broken: boolean
+  /** The scenario's known reference quirk, and whether the reference still shows it. */
+  quirk?: { text: string; seen: boolean }
   reference: TargetRun
   candidates: (TargetRun & { verdict: Verdict; findings: Finding[] })[]
   skipped?: string
@@ -60,13 +62,15 @@ function entry(c: Call, n: Normalizer): Entry & { lexicon?: Call['lexicon']; ms:
     body: c.body === undefined || c.status >= 400 ? undefined : n.value(c.body),
     bytes: c.bytes?.length,
     ignore: c.ignore,
+    setup: c.setup,
     lexicon: c.lexicon,
     ms: c.ms,
   }
 }
 
-function judge(reference: TargetRun, candidate: TargetRun) {
-  const findings = compare(reference.calls, candidate.calls)
+function judge(reference: TargetRun, candidate: TargetRun, quirk?: string) {
+  // Against a reference with a known quirk, differences from it are only notes. The expectations decide.
+  const findings = compare(reference.calls, candidate.calls).map((f) => (quirk ? { ...f, severity: 'note' as const } : f))
   candidate.calls.forEach((c: Entry & { lexicon?: Call['lexicon'] }, step) => {
     if (!c.lexicon) return
     // An error name the reference also returns is the reference's choice, so only the diff reports it.
@@ -74,7 +78,7 @@ function judge(reference: TargetRun, candidate: TargetRun) {
     const severity = c.lexicon.kind === 'output' ? 'fail' : 'drift'
     findings.push({ severity, step, label: c.label, detail: `Lexicon: ${c.lexicon.detail}` })
   })
-  if (candidate.outcome !== 'passed' && reference.outcome === 'passed') {
+  if (candidate.outcome !== 'passed' && (reference.outcome === 'passed' || quirk)) {
     findings.unshift({ severity: 'fail', step: candidate.calls.length - 1, label: 'expectation', detail: candidate.reason ?? 'Failed.' })
   }
   const verdict: Verdict = findings.some((f) => f.severity === 'fail') ? 'fail' : findings.some((f) => f.severity === 'drift') ? 'drift' : 'pass'
@@ -108,9 +112,10 @@ export async function run(
         suite: scenario.suite,
         title: scenario.title,
         kind: scenario.kind,
-        broken: ref!.outcome !== 'passed',
+        broken: ref!.outcome !== 'passed' && !scenario.quirk,
+        quirk: scenario.quirk ? { text: scenario.quirk, seen: ref!.outcome !== 'passed' } : undefined,
         reference: ref!,
-        candidates: cands.map((c) => judge(ref!, c)),
+        candidates: cands.map((c) => judge(ref!, c, scenario.quirk)),
       }
       opts.onResult?.(results[i]!)
     }

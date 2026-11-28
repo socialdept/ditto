@@ -12,7 +12,7 @@ const PATTERNS: [category: string, re: RegExp][] = [
 
 const TID = /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/
 /** Keys whose values are random per server: tokens, codes and revisions. */
-const OPAQUE_KEYS = new Set(['rev', 'code', 'token', 'password', 'nonce'])
+const OPAQUE_KEYS = new Set(['rev', 'code', 'token', 'password', 'nonce', 'cursor'])
 /** Keys whose values only say when something happened. */
 const TIME_KEYS = new Set(['createdAt', 'indexedAt', 'updatedAt', 'time'])
 

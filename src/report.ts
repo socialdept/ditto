@@ -16,7 +16,8 @@ export function line(r: ScenarioResult): string {
     return c.verdict === 'pass' ? green(tag) : c.verdict === 'drift' ? yellow(tag) : red(tag)
   })
   const worst = r.candidates.some((c) => c.verdict === 'fail') ? red('fail') : r.candidates.some((c) => c.verdict === 'drift') ? yellow('drft') : green('pass')
-  return `${worst}  ${name}  ${parts.join(' ')}`
+  const quirk = r.quirk ? `  ${dim(r.quirk.seen ? `reference quirk: ${r.quirk.text}` : 'reference quirk no longer seen')}` : ''
+  return `${worst}  ${name}  ${parts.join(' ')}${quirk}`
 }
 
 export function details(results: ScenarioResult[], verbose: boolean): string {

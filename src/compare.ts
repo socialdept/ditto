@@ -16,6 +16,7 @@ export type Entry = {
   bytes?: number
   /** Body paths that are allowed to differ, such as "contact" or "links". */
   ignore?: string[]
+  setup?: boolean
 }
 
 export function compare(reference: Entry[], candidate: Entry[]): Finding[] {
@@ -44,7 +45,7 @@ export function compare(reference: Entry[], candidate: Entry[]): Finding[] {
     if (r.contentType !== c.contentType) {
       findings.push({ severity: 'drift', step: i, label, detail: `Content type ${c.contentType || 'none'}, reference ${r.contentType || 'none'}.` })
     }
-    if (r.status < 400 && c.status < 400) {
+    if (r.status < 400 && c.status < 400 && !r.setup) {
       const ignore = new Set(r.ignore ?? [])
       diff(r.body, c.body, '', ignore, (path, severity, detail) => findings.push({ severity, step: i, label, path, detail }))
     }

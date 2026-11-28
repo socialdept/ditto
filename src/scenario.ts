@@ -13,6 +13,11 @@ export type Scenario = {
   title: string
   kind: Kind
   needs?: Need[]
+  /**
+   * A known way the reference breaks the protocol here. The scenario's expectations still judge every target, but the
+   * reference's own failure is reported instead of marking the scenario broken, and differences from it are notes.
+   */
+  quirk?: string
   run: (t: Context) => Promise<void>
 }
 
@@ -32,9 +37,10 @@ export class ExpectationFailed extends Error {}
 
 export type Session = { did: string; handle: string; email: string; password: string; accessJwt: string; refreshJwt: string }
 
-export type Call = Response & { label: string; ignore?: string[]; lexicon?: LexiconProblem }
+export type Call = Response & { label: string; ignore?: string[]; setup?: boolean; lexicon?: LexiconProblem }
 
-type StepOptions = CallOptions & { label?: string; ignore?: string[] }
+/** setup: a step the scenario only depends on. Only its status and error are compared, its body is another suite's job. */
+type StepOptions = CallOptions & { label?: string; ignore?: string[]; setup?: boolean }
 
 export class Context {
   readonly calls: Call[] = []
@@ -77,7 +83,7 @@ export class Context {
 
   private async record(pending: Promise<Response>, opts: StepOptions): Promise<Call> {
     const res = await pending
-    const call: Call = { ...res, label: opts.label ?? res.nsid, ignore: opts.ignore, lexicon: checkResponse(res) }
+    const call: Call = { ...res, label: opts.label ?? res.nsid, ignore: opts.ignore, setup: opts.setup, lexicon: checkResponse(res) }
     this.calls.push(call)
     return call
   }
@@ -113,7 +119,7 @@ export class Context {
     const handle = this.handle(name)
     const email = this.email(name)
     const password = this.password(name)
-    const res = this.ok(await this.procedure('com.atproto.server.createAccount', { label: `create ${name}`, body: { handle, email, password, ...extra } }))
+    const res = this.ok(await this.procedure('com.atproto.server.createAccount', { label: `create ${name}`, setup: true, body: { handle, email, password, ...extra } }))
     return { did: res.body.did, handle: res.body.handle, email, password, accessJwt: res.body.accessJwt, refreshJwt: res.body.refreshJwt }
   }
 }
