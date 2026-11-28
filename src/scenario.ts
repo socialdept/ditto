@@ -2,6 +2,7 @@
 // reference first: if the reference disagrees with the scenario, the scenario is wrong, not the reference.
 
 import { lexToJson } from '@atproto/lexicon'
+import { DEFAULT_CODES } from './expectations.ts'
 import { readCar } from '@atproto/repo'
 import { Subscription, type Frame } from './firehose.ts'
 import { checkFrame, checkResponse, type LexiconProblem } from './lexicon.ts'
@@ -130,11 +131,20 @@ export class Context {
     throw new ExpectationFailed(`No email matching ${subject} reached ${address} within 60 s.`)
   }
 
+  /**
+   * The codes in the latest messages to an address. Each target reads them in its own format: the reference PDS's by
+   * default, or the patterns in the candidate's .ditto.yml under mail.codes.
+   */
   private async codes(address: string): Promise<{ id: string; code: string; subject: string }[]> {
     if (!this.target.mail) throw new ExpectationFailed(`${this.target.name} has no mail service configured.`)
-    const res = await fetch(`${this.target.mail}/mail/codes?to=${encodeURIComponent(address)}`)
+    const res = await fetch(`${this.target.mail}/mail/messages?to=${encodeURIComponent(address)}`)
     if (!res.ok) throw new ExpectationFailed(`The mail service answered ${res.status}.`)
-    return ((await res.json()) as { codes: { id: string; code: string; subject: string }[] }).codes
+    const patterns = (this.target.expectationSet?.codes ?? DEFAULT_CODES).map((p) => new RegExp(p))
+    const { messages } = (await res.json()) as { messages: { id: string; subject: string; text: string }[] }
+    return messages.flatMap((m) => {
+      const code = patterns.map((p) => m.text.match(p)?.[0]).find(Boolean)
+      return code ? [{ id: m.id, code, subject: m.subject }] : []
+    })
   }
 
   async signingKey(did: string): Promise<string> {

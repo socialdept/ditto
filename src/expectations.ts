@@ -31,13 +31,26 @@ export type Expectation = {
   match?: Match | Match[]
 }
 
-export type ExpectationSet = { source: string; expectations: Expectation[] }
+export type ExpectationSet = {
+  source: string
+  expectations: Expectation[]
+  /** Regular expressions for the codes this PDS emails, from mail.codes. The first match in a message is the code. */
+  codes?: string[]
+}
+
+/** The reference PDS's codes: two groups of five letters and digits, such as ABCDE-12345. */
+export const DEFAULT_CODES = ['\\b[A-Z0-9]{5}-[A-Z0-9]{5}\\b']
+
+const TOP_KEYS = ['expectations', 'mail']
 
 const STATUSES: Status[] = ['fail', 'differs', 'skip']
 const MATCH_KEYS = ['label', 'path', 'detail']
 
 export function parseExpectations(text: string, source: string): ExpectationSet {
-  const data = Bun.YAML.parse(text) as { expectations?: unknown } | null
+  const data = Bun.YAML.parse(text) as { expectations?: unknown; mail?: { codes?: unknown } } | null
+  const unknownTop = Object.keys(data ?? {}).filter((k) => !TOP_KEYS.includes(k))
+  if (unknownTop.length) throw new Error(`${source}: unknown keys ${unknownTop.join(', ')}. Use ${TOP_KEYS.join(', ')}.`)
+  const codes = parseCodes(data?.mail, source)
   const list = data?.expectations ?? []
   if (!Array.isArray(list)) throw new Error(`${source}: expectations must be a list.`)
   const expectations = list.map((raw, i) => {
@@ -58,7 +71,24 @@ export function parseExpectations(text: string, source: string): ExpectationSet 
     }
     return e
   })
-  return { source, expectations }
+  return { source, expectations, ...(codes ? { codes } : {}) }
+}
+
+function parseCodes(mail: { codes?: unknown } | undefined, source: string): string[] | undefined {
+  if (mail === undefined || mail === null) return undefined
+  const keys = Object.keys(mail).filter((k) => k !== 'codes')
+  if (keys.length) throw new Error(`${source}: mail has unknown keys ${keys.join(', ')}. Use codes.`)
+  if (mail.codes === undefined) return undefined
+  const codes = [mail.codes].flat()
+  for (const c of codes) {
+    if (typeof c !== 'string' || !c) throw new Error(`${source}: mail.codes must be a regular expression or a list of them.`)
+    try {
+      new RegExp(c)
+    } catch (err) {
+      throw new Error(`${source}: mail.codes has an invalid regular expression ${JSON.stringify(c)}: ${(err as Error).message}`)
+    }
+  }
+  return codes as string[]
 }
 
 export async function loadExpectations(path: string): Promise<ExpectationSet> {
@@ -103,6 +133,7 @@ export function baseline(existing: ExpectationSet | undefined, failing: string[]
     '',
     'expectations:',
   ]
+  if (existing?.codes) lines.splice(lines.length - 1, 0, 'mail:', `  codes: ${JSON.stringify(existing.codes)}`, '')
   for (const e of all) {
     lines.push(`  - scenario: ${e.scenario}`, `    status: ${e.status}`, `    reason: ${JSON.stringify(e.reason)}`)
     if (e.bug) lines.push(`    bug: ${e.bug}`)

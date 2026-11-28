@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import type { Finding } from './compare.ts'
 import { baseline, parseExpectations, scenarioMatches } from './expectations.ts'
 import { applyExpectations, type CandidateResult } from './runner.ts'
@@ -65,4 +65,25 @@ test('baseline keeps existing entries and adds the missing ones', () => {
     ['repo.*', 'differs'],
     ['server.sessions.y', 'fail'],
   ])
+})
+
+describe('mail.codes', () => {
+  test('takes one pattern or a list', () => {
+    expect(parseExpectations('mail:\n  codes: "[A-Z]{6}"\n', 'x').codes).toEqual(['[A-Z]{6}'])
+    expect(parseExpectations('mail:\n  codes: ["a", "b"]\n', 'x').codes).toEqual(['a', 'b'])
+    expect(parseExpectations('expectations: []\n', 'x').codes).toBeUndefined()
+  })
+
+  test('refuses an invalid pattern and unknown keys', () => {
+    expect(() => parseExpectations('mail:\n  codes: "[A-Z"\n', 'x')).toThrow('invalid regular expression')
+    expect(() => parseExpectations('mail:\n  code: "a"\n', 'x')).toThrow('unknown keys code')
+    expect(() => parseExpectations('mails: {}\n', 'x')).toThrow('unknown keys mails')
+  })
+
+  test('a baseline keeps the patterns', () => {
+    const existing = parseExpectations('mail:\n  codes: ["\\\\b[A-Z0-9]{6}-[A-Z0-9]{6}\\\\b"]\n', 'x')
+    const again = parseExpectations(baseline(existing, ['a.b'], '2026-11-28'), 'x')
+    expect(again.codes).toEqual(existing.codes!)
+    expect(again.expectations.map((e) => e.scenario)).toEqual(['a.b'])
+  })
 })
