@@ -1,3 +1,4 @@
+import { SIGN_IN } from './oauth.ts'
 import { dirname, resolve } from 'node:path'
 import { loadExpectations, type ExpectationSet } from './expectations.ts'
 import { MAIL_KINDS, type MailKind } from './mail.ts'
@@ -20,6 +21,11 @@ export type Target = {
   mail?: string
   /** What kind of catcher `mail` is: mailpit (the default), mailhog, or atmosfera, an Atmosfera sandbox's mail service. */
   mailKind?: MailKind
+  /**
+   * How ditto signs in on this PDS's OAuth pages, which no spec describes: atproto-oauth-provider (the reference PDS's
+   * pages, from @atproto/oauth-provider) or cocoon. Without it, the scenarios that need an OAuth sign-in are skipped.
+   */
+  oauthSignIn?: string
   /** Path to the candidate's .ditto.yml, relative to the targets file. */
   expectations?: string
   /** The parsed expectations, filled in when the targets are loaded. */
@@ -46,6 +52,7 @@ export async function loadTargets(path: string): Promise<TargetsFile> {
     t.url = t.url.replace(/\/+$/, '')
     t.handleDomain = t.handleDomain.replace(/^\./, '')
     if (t.mailKind && !MAIL_KINDS.includes(t.mailKind)) throw new Error(`Target ${t.name} has mailKind "${t.mailKind}". Use ${MAIL_KINDS.join(', ')}.`)
+    if (t.oauthSignIn && !(t.oauthSignIn in SIGN_IN)) throw new Error(`Target ${t.name} has oauthSignIn "${t.oauthSignIn}". Use ${Object.keys(SIGN_IN).join(', ')}.`)
     if (t.expectations) t.expectationSet = await loadExpectations(resolve(dirname(path), t.expectations))
   }
   if (!data.targets.some((t) => t.name === data.reference)) {

@@ -3,6 +3,8 @@
 # A candidate file adds one service named `candidate` that listens on :3000. Labels tell ditto the rest:
 #   ditto.handle-domain  the domain new handles go under (required)
 #   ditto.expectations   where the image keeps its .ditto.yml (default /.ditto.yml)
+#   ditto.oauth-sign-in  how ditto signs in on its OAuth pages: atproto-oauth-provider or cocoon (default none, so
+#                        the scenarios that sign in through OAuth are skipped)
 # The admin password is DITTO_ADMIN_PASSWORD, the PLC directory http://plc:2582 and the mail catcher mailpit:1025.
 
 services:
@@ -13,6 +15,7 @@ services:
     networks: { default: { aliases: [candidate.ditto.test] } }
     labels:
       ditto.handle-domain: candidate.ditto.test
+      ditto.oauth-sign-in: cocoon
     entrypoint:
       - sh
       - -ec

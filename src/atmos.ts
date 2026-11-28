@@ -1,5 +1,6 @@
 // Reads targets from an Atmosfera sandbox: every PDS in it, reached by its service name on the sandbox's network.
 
+import { SIGN_IN } from './oauth.ts'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fromContainer } from './docker.ts'
@@ -36,8 +37,12 @@ export async function atmosTargets(sandbox: string): Promise<TargetsFile & { net
       plc: 'http://plc:2582',
       mail: p.email === false ? undefined : mail,
       mailKind: 'atmosfera',
+      oauthSignIn: signIn(p.flavor ?? 'reference'),
       expectationSet: p.name === reference.name || p.name === partner?.name ? undefined : await fromContainer(m.project, p.name),
     })
   }
   return { reference: reference.name, partner: partner?.name, targets, network: `${m.project}_net` }
 }
+
+/** The OAuth sign-in driver for an Atmosfera PDS flavor, when ditto has one. */
+const signIn = (flavor: string) => (flavor === 'reference' ? 'atproto-oauth-provider' : flavor in SIGN_IN ? flavor : undefined)

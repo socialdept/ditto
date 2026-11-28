@@ -6,6 +6,7 @@ import { Secp256k1Keypair } from '@atproto/crypto'
 import { existsSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { docker, fromContainer } from './docker.ts'
+import { SIGN_IN } from './oauth.ts'
 import type { Target, TargetsFile } from './targets.ts'
 
 const root = join(import.meta.dir, '..')
@@ -73,14 +74,16 @@ export async function targets(net: Network): Promise<TargetsFile> {
   if (!handleDomain) throw new Error(`${net.file} gives the candidate no ditto.handle-domain label.`)
   const name = labels['ditto.name'] || basename(net.file).replace(/\.ya?ml$/, '')
   const common = { adminPassword: net.env.DITTO_ADMIN_PASSWORD, plc: 'http://plc:2582', mail: 'http://mailpit:8025', mailKind: 'mailpit' as const }
-  const reference = (service: string): Target => ({ name: service, url: `http://${service}:3000`, handleDomain: `${service}.ditto.test`, publicHost: `${service}.ditto.test`, ...common })
+  const reference = (service: string): Target => ({ name: service, url: `http://${service}:3000`, handleDomain: `${service}.ditto.test`, publicHost: `${service}.ditto.test`, oauthSignIn: 'atproto-oauth-provider', ...common })
+  const signIn = labels['ditto.oauth-sign-in']
+  if (signIn && !(signIn in SIGN_IN)) throw new Error(`${net.file} names the OAuth sign-in "${signIn}". Use ${Object.keys(SIGN_IN).join(', ')}.`)
   return {
     reference: 'ref',
     partner: 'partner',
     targets: [
       reference('ref'),
       reference('partner'),
-      { name, url: 'http://candidate:3000', handleDomain, publicHost: labels['ditto.public-host'] || 'candidate.ditto.test', ...common, expectationSet: await fromContainer(net.project, 'candidate') },
+      { name, url: 'http://candidate:3000', handleDomain, publicHost: labels['ditto.public-host'] || 'candidate.ditto.test', oauthSignIn: signIn, ...common, expectationSet: await fromContainer(net.project, 'candidate') },
     ],
   }
 }

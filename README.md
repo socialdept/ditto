@@ -35,6 +35,7 @@ The candidate is a built-in name (`cocoon`) or the path of a compose file that a
 | `ditto.handle-domain` | The domain new handles go under. Required. |
 | `ditto.name` | The candidate's name in the report. Default: the file's name. |
 | `ditto.expectations` | Where the image keeps its `.ditto.yml`. Default `/.ditto.yml`. |
+| `ditto.oauth-sign-in` | How ditto signs in on the candidate's OAuth pages. See [OAuth sign-in](#oauth-sign-in). |
 
 The candidate gets the admin password from `DITTO_ADMIN_PASSWORD`, the PLC directory at `http://plc:2582` and SMTP at `mailpit:1025`. Everything speaks plain HTTP by container name.
 
@@ -54,7 +55,7 @@ Write a targets file (see `targets.example.json`) naming each PDS's URL, handle 
 bun src/cli.ts run --targets targets.json
 ```
 
-`reference` names the target whose answers count as correct, and `partner` a second reference PDS for migration. A target's `mail` is the API base URL of the mail catcher it sends to, and `mailKind` says which kind it is: `mailpit` (the default), `mailhog`, or `atmosfera`. Without `mail`, the scenarios that read an emailed code are skipped. `plc` is the PLC directory, needed by the identity and migration checks.
+`reference` names the target whose answers count as correct, and `partner` a second reference PDS for migration. A target's `mail` is the API base URL of the mail catcher it sends to, and `mailKind` says which kind it is: `mailpit` (the default), `mailhog`, or `atmosfera`. Without `mail`, the scenarios that read an emailed code are skipped. `plc` is the PLC directory, needed by the identity and migration checks. `oauthSignIn` names the [OAuth sign-in](#oauth-sign-in) for the PDS.
 
 ### An Atmosfera sandbox
 
@@ -163,8 +164,18 @@ The format borrows from existing conformance suites: strict expected failures fr
 | `admin.accounts`, `admin.moderation`, `admin.invites` | Admin account changes, repo, record and blob takedowns, invite codes. |
 
 | `migration.account` | Moving an account in from another PDS and out to one, in the order [PDS MOOver](https://pdsmoover.com) uses: service auth, createAccount with the existing DID, a new session, importRepo, every blob from listBlobs with a listMissingBlobs catch-up, preferences, the PLC update with the user's own rotation key first, activate and deactivate. Then a write on the new PDS, verified against the DID's new key. An interrupted move that resumes and catches the repo up with `getRepo` since the new PDS's revision. A move back to a PDS the account left, listMissingBlobs paging, a deactivated account serving blobs to its owner, describeRepo of a taken-down repo, and rotation key changes that keep the rest of the identity or drop the PDS's key. Refusals of a wrong password on a half-moved account, and of createAccount without service auth or with a token for another method or service. |
+| `oauth.flow` | OAuth as an app signs in, with the outline of PDS MOOver's OAuth tests: the metadata, PAR, signing in and consenting, the token exchange, and XRPC calls with the DPoP-bound token. Refresh rotation, revocation, a refused consent, and a session limited to the `atproto` scope. Refusals of a wrong PKCE verifier, a reused code, PAR without a nonce, PKCE or with the plain method, a redirect URI the client does not list, and DPoP proofs that are replayed or come from another key. |
 
-OAuth is not covered yet.
+### OAuth sign-in
+
+The OAuth scenarios sign in as a loopback client (`http://localhost`, redirecting to `http://127.0.0.1/callback`), with PKCE and a DPoP key, as a native app does. PAR, the token endpoint, revocation and the XRPC calls are protocol, so they are recorded and compared. Signing in and consenting happen on the server's own pages, which no spec describes, so a sign-in driver per implementation fills them in the way a browser would, unrecorded, and hands back the authorization code.
+
+| Driver | Pages |
+| --- | --- |
+| `atproto-oauth-provider` | The reference PDS's, from `@atproto/oauth-provider`. Every reference PDS uses it. |
+| `cocoon` | Cocoon's sign-in and consent forms. |
+
+A target without a driver skips the scenarios that sign in. A PDS with its own pages needs a driver in `src/oauth.ts`. The ones that only check metadata and PAR still run.
 
 ### The partner PDS
 
@@ -194,6 +205,7 @@ export default suite('server.sessions', [
 ```
 
 - `t.query` and `t.procedure` make a call and record it. They never throw on an error status.
+- `t.http(method, path, opts)` does the same for a call outside XRPC, such as an OAuth endpoint, recorded under its path. `form` sends a form body.
 - `t.ok`, `t.fails(res, status, error?)` and `t.check` state expectations. A failed one stops the scenario.
 - `t.handle`, `t.email` and `t.password` give names unique to the run that are the same on every target, so they line up in the diff.
 - `t.createAccount(name)` creates an account and returns its session.
@@ -202,6 +214,7 @@ export default suite('server.sessions', [
 - `setup: true` on a call compares only its status and error. `quiet: true` leaves it out of the comparison, for calls whose number depends on the server's data, such as paging to the end of listRepos.
 - `t.signingKey(did)` reads the DID's key from the PLC directory. Mark such a scenario with `{ needs: ['plc'] }`.
 - `t.mailMark(address)` before a request and `t.mailCode(address, mark, /subject/)` after it read the emailed code from the sandbox's mail service, waiting up to 60 s. Codes are found with the candidate's `mail.codes`, or the reference format. Mark such a scenario with `{ needs: ['mail'] }`. Each target's addresses use their own domain, `<target>.ditto-mail.test`, so targets can share a mail catcher.
+- `OAuth.start(t)` from `src/oauth.ts` is an OAuth client for the target: `par`, `authorize`, `token`, `signIn` for all three, and `xrpc` for calls with the DPoP-bound token. It answers DPoP nonce challenges itself. Mark scenarios that sign in with `{ needs: ['oauth'] }`.
 - `t.partner` is the partner PDS's context, for scenarios marked `{ needs: ['partner'] }`. See [The partner PDS](#the-partner-pds).
 - `t.subscribe(cursor?)` opens subscribeRepos, and `t.recordFrames(label, frames)` adds frames to the comparison, one entry each. Subscriptions close when the scenario ends.
 - `{ quirk: '...' }` on a scenario records a known bug in the reference. Expectations still judge every target, and differences from the reference become notes.
