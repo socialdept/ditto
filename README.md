@@ -35,7 +35,8 @@ The candidate is a built-in name (`cocoon`) or the path of a compose file that a
 | `ditto.handle-domain` | The domain new handles go under. Required. |
 | `ditto.name` | The candidate's name in the report. Default: the file's name. |
 | `ditto.expectations` | Where the image keeps its `.ditto.yml`. Default `/.ditto.yml`. |
-| `ditto.oauth-sign-in` | How ditto signs in on the candidate's OAuth pages. See [OAuth sign-in](#oauth-sign-in). |
+
+An image without a `.ditto.yml` of its own can get one from the candidate file, as a compose config mounted into the container with `ditto.expectations` naming it. `cocoon.yml` does this for upstream Cocoon, only while its default image runs, so a fork's build passed with `--image` is read from its own file.
 
 The candidate gets the admin password from `DITTO_ADMIN_PASSWORD`, the PLC directory at `http://plc:2582` and SMTP at `mailpit:1025`. Everything speaks plain HTTP by container name.
 
@@ -55,7 +56,7 @@ Write a targets file (see `targets.example.json`) naming each PDS's URL, handle 
 bun src/cli.ts run --targets targets.json
 ```
 
-`reference` names the target whose answers count as correct, and `partner` a second reference PDS for migration. A target's `mail` is the API base URL of the mail catcher it sends to, and `mailKind` says which kind it is: `mailpit` (the default), `mailhog`, or `atmosfera`. Without `mail`, the scenarios that read an emailed code are skipped. `plc` is the PLC directory, needed by the identity and migration checks. `oauthSignIn` names the [OAuth sign-in](#oauth-sign-in) for the PDS.
+`reference` names the target whose answers count as correct, and `partner` a second reference PDS for migration. A target's `mail` is the API base URL of the mail catcher it sends to, and `mailKind` says which kind it is: `mailpit` (the default), `mailhog`, or `atmosfera`. Without `mail`, the scenarios that read an emailed code are skipped. `plc` is the PLC directory, needed by the identity and migration checks.
 
 ### An Atmosfera sandbox
 
@@ -134,6 +135,7 @@ expectations:
     codes: '\b[A-Z0-9]{5,6}-[A-Z0-9]{5,6}\b'
   ```
 
+- `oauth.sign-in` says how ditto gets through this PDS's OAuth sign-in and consent pages. See [OAuth sign-in](#oauth-sign-in).
 - `match` narrows an entry to findings whose `label` (the step), `path` (the body path, `[]` for any index) and `detail` (the finding's text) match. Patterns are whole strings with `*` as a wildcard. A list matches any of its items.
 
 How entries change the result:
@@ -168,14 +170,56 @@ The format borrows from existing conformance suites: strict expected failures fr
 
 ### OAuth sign-in
 
-The OAuth scenarios sign in as a loopback client (`http://localhost`, redirecting to `http://127.0.0.1/callback`), with PKCE and a DPoP key, as a native app does. PAR, the token endpoint, revocation and the XRPC calls are protocol, so they are recorded and compared. Signing in and consenting happen on the server's own pages, which no spec describes, so a sign-in driver per implementation fills them in the way a browser would, unrecorded, and hands back the authorization code.
+The OAuth scenarios sign in as a loopback client (`http://localhost`, redirecting to `http://127.0.0.1/callback`), with PKCE and a DPoP key, as a native app does. PAR, the token endpoint, revocation and the XRPC calls are protocol, so they are recorded and compared. Signing in and consenting happen on the server's own pages, which no spec describes, so the PDS says how to get through them, under `oauth` in its `.ditto.yml`. ditto plays that part like a browser, unrecorded, and takes the authorization code from where it ends. The reference and the partner use the reference's own, written the same way in [`src/reference-sign-in.yml`](src/reference-sign-in.yml).
 
-| Driver | Pages |
+A candidate without one skips the scenarios that sign in. The metadata and PAR checks still run.
+
+**Steps.** A list of requests, each a `get` or a `post` of a path on the PDS, with an optional `form` or `json` body and `headers`. ditto keeps cookies and never follows redirects itself, so each step names where it goes next. This is Cocoon's:
+
+```yaml
+oauth:
+  sign-in:
+    # Not signed in, so the authorize page sends the browser to the sign-in form.
+    - get: '{authorize}'
+    - post: '{redirect}'
+      form: { username: '{handle}', password: '{password}', query_params: '{redirect.query}' }
+    # Signing in sends it back to the consent page.
+    - get: '{redirect}'
+    - post: /oauth/authorize
+      form: { request_uri: '{request_uri}', accept_or_reject: '{consent}' }
+```
+
+| Value | Meaning |
 | --- | --- |
-| `atproto-oauth-provider` | The reference PDS's, from `@atproto/oauth-provider`. Every reference PDS uses it. |
-| `cocoon` | Cocoon's sign-in and consent forms. |
+| `{authorize}` | The authorize page's path with `client_id` and `request_uri`, as the app opens it. |
+| `{handle}`, `{did}`, `{password}` | The account signing in. |
+| `{request_uri}`, `{client_id}` | From the authorization request. |
+| `{issuer}`, `{origin}` | The PDS's issuer URL from its metadata, and its origin. |
+| `{consent}` | `accept`, or `reject` for the scenario that refuses. |
+| `{redirect}`, `{redirect.query}` | Where the last redirect pointed, and its query without the `?`. |
+| `{cookie.NAME}` | A cookie the PDS set. |
+| `{json.PATH}` | A field of the last JSON answer, such as `{json.account.did}`. |
 
-A target without a driver skips the scenarios that sign in. A PDS with its own pages needs a driver in `src/oauth.ts`. The ones that only check metadata and PAR still run.
+Add `|url` to encode a value for a query string, as in `{handle|url}`. `when: accept` or `when: reject` runs a step for one consent only. The sign-in ends at the last redirect, or at `callback`, beside `sign-in`, when that names the URL, such as `callback: '{json.url}'`. Its query carries `code`, `state` and `iss`, or `error`. A step that answers 400 or more, or a value with nothing to fill it, stops the sign-in with the step's number.
+
+**A module**, for a sign-in steps cannot express. `sign-in` names a TypeScript file instead, relative to the `.ditto.yml`, and the image carries it beside it:
+
+```yaml
+oauth:
+  sign-in: ./ditto-sign-in.ts
+```
+
+```ts
+export default async function signIn(o) {
+  // o.fetch keeps cookies, takes paths on the PDS and never follows redirects.
+  // o also has issuer, clientId, requestUri, handle, did, password and consent.
+  const page = await o.fetch(`/oauth/authorize?request_uri=${encodeURIComponent(o.requestUri)}`)
+  // ...sign in and consent...
+  return callbackUrl
+}
+```
+
+It returns the callback URL. ditto runs the module's code, so only use one with a PDS whose code you trust, such as your own.
 
 ### The partner PDS
 
