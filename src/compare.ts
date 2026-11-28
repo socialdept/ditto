@@ -42,7 +42,7 @@ export function compare(reference: Entry[], candidate: Entry[]): Finding[] {
     } else if (r.message !== c.message && r.message && c.message) {
       findings.push({ severity: 'note', step: i, label, detail: `Message "${c.message}", reference "${r.message}".` })
     }
-    if (r.contentType !== c.contentType) {
+    if (!r.setup && r.contentType !== c.contentType) {
       findings.push({ severity: 'drift', step: i, label, detail: `Content type ${c.contentType || 'none'}, reference ${r.contentType || 'none'}.` })
     }
     if (r.status < 400 && c.status < 400 && !r.setup) {
