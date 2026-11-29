@@ -1,6 +1,6 @@
 # Running ditto
 
-ditto takes its targets from one of three places. Every run takes the same [options](options.md).
+ditto takes its targets from one of three places, and every run takes the same options.
 
 - **[A throwaway network](ci.md)**: `ditto ci` starts the reference, a partner and the candidate on a network of its own. Needs only Docker.
 - **[PDSes you already run](targets.md)**: A targets file naming each PDS.
