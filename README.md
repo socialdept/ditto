@@ -1,6 +1,6 @@
 # ditto
 
-ditto runs the same scenarios against the reference PDS and another PDS, and reports every place the other one answers differently. Each scenario covers one behavior, as a happy path or a sad path. Every call it makes is recorded on both servers, normalized and compared, and responses are judged with the reference implementation's own lexicons and libraries. A PDS keeps its known results in a `.ditto.yml` that its image carries. To learn all about it, head over to [the documentation](docs/introduction.md).
+ditto runs the same scenarios against the reference PDS and another PDS, and reports every place the other one answers differently. Each scenario covers one behavior, as a happy path or a sad path. Every call it makes is recorded on both servers, normalized and compared, and responses are judged with the reference implementation's own lexicons and libraries. A PDS keeps its known results in a `.ditto.yml` that its image carries. To learn all about it, head over to [the documentation](https://socialde.pt/docs/ditto).
 
 Here are a few short examples of what you can do.
 
@@ -36,7 +36,9 @@ sad('createSession refuses a wrong password', async (t) => {
 
 ## Documentation
 
-You'll find the documentation in [docs/introduction.md](docs/introduction.md).
+You'll find the documentation on [https://socialde.pt/docs/ditto](https://socialde.pt/docs/ditto).
+
+Find yourself stuck using ditto? Found a bug? Do you have general questions or suggestions for improving it? Feel free to [create an issue on GitHub](https://github.com/socialdept/ditto/issues).
 
 ## Testing
 
@@ -51,4 +53,4 @@ The first suites were written in one go, and they surely miss the strange cases 
 
 ## License
 
-The MIT License (MIT). See [LICENSE](LICENSE) for more information.
+The MIT License (MIT). Please see [LICENSE](LICENSE) for more information.
