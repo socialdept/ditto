@@ -46,7 +46,7 @@ Options:
 
 ci options:
   --image <image>                The candidate image to test, such as a fork's build
-  --logs <file>                  Where a failed run writes every service's log (default reports/ci-<project>.log)
+  --logs <file>                  Where a failed run writes every service's log (default reports/<project>.log)
   --keep                         Leave the network running after the run, to look into it`
 
 const { values, positionals } = parseArgs({
