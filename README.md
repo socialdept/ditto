@@ -44,3 +44,7 @@ You'll find the documentation in [docs/introduction.md](docs/introduction.md).
 bun test
 bun run typecheck
 ```
+
+## Contributing
+
+The first suites were written in one go, and they surely miss the strange cases where implementations disagree. Those are the most welcome contribution. See [CONTRIBUTING.md](CONTRIBUTING.md).
