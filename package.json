@@ -3,6 +3,7 @@
   "description": "Runs the same scenarios against the reference PDS and another PDS, and reports where they differ",
   "type": "module",
   "private": true,
+  "license": "MIT",
   "bin": {
     "ditto": "src/cli.ts"
   },
