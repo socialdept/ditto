@@ -40,6 +40,8 @@ export type ExpectationSet = {
   codes?: string[]
   /** How ditto gets through this PDS's OAuth sign-in and consent pages, from oauth. */
   signIn?: SignInDef
+  /** The file as written, so a baseline rewrites only its expectations and keeps the rest with its comments. */
+  text?: string
 }
 
 /** The reference PDS's codes: two groups of five letters and digits, such as ABCDE-12345. */
@@ -76,7 +78,7 @@ export function parseExpectations(text: string, source: string): ExpectationSet 
     }
     return e
   })
-  return { source, expectations, ...(codes ? { codes } : {}), ...(signIn ? { signIn } : {}) }
+  return { source, expectations, ...(codes ? { codes } : {}), ...(signIn ? { signIn } : {}), text }
 }
 
 function parseCodes(mail: { codes?: unknown } | undefined, source: string): string[] | undefined {
@@ -138,24 +140,40 @@ export function baseline(existing: ExpectationSet | undefined, failing: string[]
   const kept = existing?.expectations ?? []
   const added = failing.filter((id) => !kept.some((e) => scenarioMatches(e.scenario, id)))
   const all: Expectation[] = [...kept, ...added.map((id) => ({ scenario: id, status: 'fail' as const, reason: `Fails as of ${date}. Replace this with the reason.` }))]
+  const entries: string[] = []
+  for (const e of all) {
+    entries.push(`  - scenario: ${e.scenario}`, `    status: ${e.status}`, `    reason: ${JSON.stringify(e.reason)}`)
+    if (e.bug) entries.push(`    bug: ${e.bug}`)
+    // JSON is valid YAML, and keeps a single match and a list of them the same shape on the way back in.
+    if (e.match) entries.push(`    match: ${JSON.stringify(e.match)}`)
+  }
+  if (existing?.text) return replaceExpectations(existing.text, entries)
+
   const lines = [
     '# Known results for this PDS, read by ditto.',
     '# status: fail (known failure, to be fixed), differs (deliberate difference), skip (not run).',
     '# A fail entry whose scenario passes again fails the run until the entry is removed.',
     '',
-    'expectations:',
   ]
-  if (existing?.codes) lines.splice(lines.length - 1, 0, 'mail:', `  codes: ${JSON.stringify(existing.codes)}`, '')
+  if (existing?.codes) lines.push('mail:', `  codes: ${JSON.stringify(existing.codes)}`, '')
   if (existing?.signIn) {
     const { code: _, ...signIn } = existing.signIn as { code?: string }
-    const oauth = { 'sign-in': signIn }
-    lines.splice(lines.length - 1, 0, `oauth: ${JSON.stringify(oauth)}`, '')
+    lines.push(`oauth: ${JSON.stringify({ 'sign-in': signIn })}`, '')
   }
-  for (const e of all) {
-    lines.push(`  - scenario: ${e.scenario}`, `    status: ${e.status}`, `    reason: ${JSON.stringify(e.reason)}`)
-    if (e.bug) lines.push(`    bug: ${e.bug}`)
-    // JSON is valid YAML, and keeps a single match and a list of them the same shape on the way back in.
-    if (e.match) lines.push(`    match: ${JSON.stringify(e.match)}`)
-  }
+  lines.push(entries.length ? 'expectations:' : 'expectations: []', ...entries)
   return `${lines.join('\n')}\n`
 }
+
+/** Swaps the top-level expectations block of a file for new entries, keeping every other line as written. */
+function replaceExpectations(text: string, entries: string[]): string {
+  const lines = text.replace(/\n+$/, '').split('\n')
+  const block = entries.length ? ['expectations:', ...entries] : ['expectations: []']
+  const start = lines.findIndex((l) => /^expectations:/.test(l))
+  if (start < 0) return `${[...lines, '', ...block].join('\n')}\n`
+  // The block runs to the next top-level key. Comments and blank lines right before that key belong to it.
+  let end = lines.findIndex((l, i) => i > start && /^[^\s#]/.test(l))
+  if (end < 0) end = lines.length
+  while (end - 1 > start && /^(#.*)?$/.test(lines[end - 1]!)) end--
+  return `${[...lines.slice(0, start), ...block, ...lines.slice(end)].join('\n')}\n`
+}
+

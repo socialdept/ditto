@@ -87,3 +87,12 @@ describe('mail.codes', () => {
     expect(again.expectations.map((e) => e.scenario)).toEqual(['a.b'])
   })
 })
+
+test('baseline keeps the rest of the file as written', () => {
+  const text = `# Header\n\noauth:\n  # The forms.\n  sign-in:\n    steps:\n      - get: '{oauth.authorize_url}'\n\nexpectations:\n  - scenario: a.b\n    status: fail\n    reason: known\n\n# Mail last.\nmail:\n  codes: ['x']\n`
+  const out = baseline(parse(text), ['c.d'], '2026-11-28')
+  expect(out).toContain("oauth:\n  # The forms.\n  sign-in:\n    steps:\n      - get: '{oauth.authorize_url}'")
+  expect(out).toContain('# Mail last.\nmail:')
+  expect(parse(out).expectations.map((e) => e.scenario)).toEqual(['a.b', 'c.d'])
+  expect(parse(out).codes).toEqual(['x'])
+})
