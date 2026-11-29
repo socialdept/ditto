@@ -48,3 +48,7 @@ bun run typecheck
 ## Contributing
 
 The first suites were written in one go, and they surely miss the strange cases where implementations disagree. Those are the most welcome contribution. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+The MIT License (MIT). See [LICENSE](LICENSE) for more information.
