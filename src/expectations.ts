@@ -148,7 +148,7 @@ export function baseline(existing: ExpectationSet | undefined, failing: string[]
   if (existing?.codes) lines.splice(lines.length - 1, 0, 'mail:', `  codes: ${JSON.stringify(existing.codes)}`, '')
   if (existing?.signIn) {
     const { code: _, ...signIn } = existing.signIn as { code?: string }
-    const oauth = 'module' in signIn ? { 'sign-in': (signIn as { module: string }).module } : { 'sign-in': (signIn as { steps: unknown }).steps, ...((signIn as { callback?: string }).callback ? { callback: (signIn as { callback?: string }).callback } : {}) }
+    const oauth = { 'sign-in': signIn }
     lines.splice(lines.length - 1, 0, `oauth: ${JSON.stringify(oauth)}`, '')
   }
   for (const e of all) {

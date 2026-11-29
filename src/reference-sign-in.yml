@@ -3,26 +3,27 @@
 # .ditto.yml takes under oauth.
 
 x-api: &api
-  origin: '{origin}'
-  referer: '{issuer}{authorize}'
+  origin: '{oauth.issuer}'
+  referer: '{oauth.authorize_url}'
   sec-fetch-mode: same-origin
   sec-fetch-site: same-origin
   sec-fetch-dest: empty
   x-csrf-token: '{cookie.csrf-token}'
 
 sign-in:
-  - get: '{authorize}'
-    headers: { sec-fetch-mode: navigate, sec-fetch-site: none, sec-fetch-dest: document }
-  - post: /@atproto/oauth-provider/~api/sign-in
-    headers: *api
-    json: { locale: en, username: '{handle}', password: '{password}', remember: true }
-  - post: /@atproto/oauth-provider/~api/consent
-    when: accept
-    headers: *api
-    json: { did: '{json.account.did}' }
-  - post: /@atproto/oauth-provider/~api/reject
-    when: reject
-    headers: *api
-    json: {}
-# The consent answer names the redirect page, which carries the code, state and iss.
-callback: '{json.url}'
+  steps:
+    - get: '{oauth.authorize_url}'
+      headers: { sec-fetch-mode: navigate, sec-fetch-site: none, sec-fetch-dest: document }
+    - post: /@atproto/oauth-provider/~api/sign-in
+      headers: *api
+      json: { locale: en, username: '{account.handle}', password: '{account.password}', remember: true }
+    - post: /@atproto/oauth-provider/~api/consent
+      when: accept
+      headers: *api
+      json: { did: '{response.body.account.did}' }
+    - post: /@atproto/oauth-provider/~api/reject
+      when: reject
+      headers: *api
+      json: {}
+  # The consent answer names the redirect page, which carries the code, state and iss.
+  callback: '{response.body.url}'

@@ -36,29 +36,58 @@ export type SignInInput = {
 }
 
 /**
- * What a sign-in module's default export receives: the input, plus a fetch that keeps cookies, takes paths on the PDS
- * and never follows redirects. It returns the callback URL the server sends the browser back to.
+ * What a sign-in module's default export receives: the same values steps name, grouped the same way, plus a fetch that
+ * keeps cookies, takes paths or the server's public URLs and never follows redirects. It returns the callback URL the
+ * server sends the browser back to.
  */
-export type SignInModule = (o: SignInInput & { fetch: (path: string, init?: RequestInit) => Promise<Response> }) => Promise<string | URL>
+export type SignInModule = (o: {
+  account: { handle: string; did: string; password: string }
+  oauth: { issuer: string; clientId: string; requestUri: string; authorizeUrl: string; consent: 'accept' | 'reject' }
+  fetch: (path: string, init?: RequestInit) => Promise<Response>
+}) => Promise<string | URL>
 
 const STEP_KEYS = ['get', 'post', 'form', 'json', 'headers', 'when']
-const OAUTH_KEYS = ['sign-in', 'callback']
+const OAUTH_KEYS = ['sign-in']
+const SIGN_IN_KEYS = ['steps', 'callback', 'module']
 
-/** Reads the oauth block of a .ditto.yml. sign-in is a list of steps, or the path of a module. */
+/** The names before every name started with where its value comes from. */
+const RENAMED: Record<string, string> = {
+  handle: 'account.handle',
+  did: 'account.did',
+  password: 'account.password',
+  issuer: 'oauth.issuer',
+  origin: 'oauth.issuer',
+  client_id: 'oauth.client_id',
+  request_uri: 'oauth.request_uri',
+  authorize: 'oauth.authorize_url',
+  consent: 'oauth.consent',
+  redirect: 'response.location',
+  'redirect.query': 'response.location.query',
+}
+
+/** Reads the oauth block of a .ditto.yml. sign-in holds steps and an optional callback, or the path of a module. */
 export function parseSignIn(raw: unknown, source: string): SignInDef | undefined {
   if (raw === undefined || raw === null) return undefined
-  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${source}: oauth must be a map with ${OAUTH_KEYS.join(' and ')}.`)
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${source}: oauth must be a map with sign-in.`)
   const o = raw as Record<string, unknown>
+  if (o.callback !== undefined) throw new Error(`${source}: oauth.callback is now oauth.sign-in.callback, beside the steps.`)
   // x- keys hold YAML anchors, as in reference-sign-in.yml.
   const unknown = Object.keys(o).filter((k) => !OAUTH_KEYS.includes(k) && !k.startsWith('x-'))
   if (unknown.length) throw new Error(`${source}: oauth has unknown keys ${unknown.join(', ')}. Use ${OAUTH_KEYS.join(', ')}.`)
-  const signIn = o['sign-in']
-  if (typeof signIn === 'string') {
-    if (o.callback !== undefined) throw new Error(`${source}: oauth.callback only goes with sign-in steps. A module returns the callback itself.`)
-    return { module: signIn }
+  const def = o['sign-in']
+  if (Array.isArray(def)) throw new Error(`${source}: oauth.sign-in takes steps under sign-in.steps.`)
+  if (typeof def === 'string') throw new Error(`${source}: oauth.sign-in takes a module as sign-in.module.`)
+  if (!def || typeof def !== 'object') throw new Error(`${source}: oauth.sign-in must be a map with steps, or with module.`)
+  const d = def as Record<string, unknown>
+  const bad = Object.keys(d).filter((k) => !SIGN_IN_KEYS.includes(k))
+  if (bad.length) throw new Error(`${source}: oauth.sign-in has unknown keys ${bad.join(', ')}. Use ${SIGN_IN_KEYS.join(', ')}.`)
+  if (d.module !== undefined) {
+    if (d.steps !== undefined || d.callback !== undefined) throw new Error(`${source}: oauth.sign-in has a module, so it takes no steps or callback. A module returns the callback itself.`)
+    if (typeof d.module !== 'string') throw new Error(`${source}: oauth.sign-in.module must be a path.`)
+    return { module: d.module }
   }
-  if (!Array.isArray(signIn) || !signIn.length) throw new Error(`${source}: oauth.sign-in must be a list of steps or the path of a module.`)
-  const steps = signIn.map((s, i) => {
+  if (!Array.isArray(d.steps) || !d.steps.length) throw new Error(`${source}: oauth.sign-in.steps must be a list of steps.`)
+  const steps = d.steps.map((s, i) => {
     const where = `${source}: oauth.sign-in step ${i + 1}`
     if (!s || typeof s !== 'object') throw new Error(`${where} must be a map.`)
     const bad = Object.keys(s).filter((k) => !STEP_KEYS.includes(k))
@@ -68,10 +97,29 @@ export function parseSignIn(raw: unknown, source: string): SignInDef | undefined
     if (step.get !== undefined && (step.form || step.json !== undefined)) throw new Error(`${where}: a get has no body.`)
     if (step.form && step.json !== undefined) throw new Error(`${where} has both form and json. Use one.`)
     if (step.when && step.when !== 'accept' && step.when !== 'reject') throw new Error(`${where} has when "${step.when}". Use accept or reject.`)
+    checkNames(step, where)
     return step
   })
-  if (o.callback !== undefined && typeof o.callback !== 'string') throw new Error(`${source}: oauth.callback must be a string.`)
-  return { steps, callback: o.callback as string | undefined }
+  if (d.callback !== undefined && typeof d.callback !== 'string') throw new Error(`${source}: oauth.sign-in.callback must be a string.`)
+  if (d.callback) checkNames(d.callback, `${source}: oauth.sign-in.callback`)
+  return { steps, callback: d.callback as string | undefined }
+}
+
+const VAR = /\{([a-zA-Z_][\w.-]*)(\|[a-z]+)?\}/g
+const NAME = /^(account\.(handle|did|password)|oauth\.(issuer|client_id|request_uri|authorize_url|consent)|response\.(location|location\.query|body\..+)|cookie\..+)$/
+
+/** Refuses unknown names and filters when the file is read, naming the new spelling of an old one. */
+function checkNames(v: unknown, where: string): void {
+  if (Array.isArray(v)) return v.forEach((x) => checkNames(x, where))
+  if (v && typeof v === 'object') return Object.values(v).forEach((x) => checkNames(x, where))
+  if (typeof v !== 'string') return
+  for (const [, name, filter] of v.matchAll(VAR)) {
+    const old = RENAMED[name!] ?? (name!.startsWith('json.') ? `response.body.${name!.slice(5)}` : undefined)
+    if (old) throw new Error(`${where}: {${name}} is now {${old}}.`)
+    if (!NAME.test(name!)) throw new Error(`${where}: {${name}} is not a value. Names start with account., oauth., response. or cookie.`)
+    if (filter === '|url') throw new Error(`${where}: |url is now |urlencode.`)
+    if (filter && filter !== '|urlencode') throw new Error(`${where}: ${filter} is not a filter. Use |urlencode.`)
+  }
 }
 
 export const REFERENCE_SIGN_IN = parseSignIn(Bun.YAML.parse(readFileSync(join(import.meta.dir, 'reference-sign-in.yml'), 'utf8')), 'reference-sign-in.yml')!
@@ -80,11 +128,13 @@ class Browser {
   private cookies = new Map<string, string>()
   constructor(private base: string) {}
 
+  /** Takes a path or one of the server's public URLs. Either way the request goes to the PDS's own address. */
   fetch = async (path: string, init: RequestInit = {}) => {
+    const url = new URL(path, this.base)
     const cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ')
     const headers = new Headers(init.headers)
     if (cookie) headers.set('cookie', cookie)
-    const res = await fetch(new URL(path, this.base), { ...init, headers, redirect: 'manual' })
+    const res = await fetch(new URL(url.pathname + url.search, this.base), { ...init, headers, redirect: 'manual' })
     for (const c of res.headers.getSetCookie()) {
       const [pair] = c.split(';')
       const i = pair!.indexOf('=')
@@ -98,48 +148,48 @@ class Browser {
   }
 }
 
-const VAR = /\{([a-zA-Z_][\w.-]*)(\|url)?\}/g
-
 /** Signs in as the definition says and returns the callback URL. */
 export async function signIn(def: SignInDef, input: SignInInput): Promise<URL> {
   const browser = new Browser(input.url)
+  const authorizeUrl = `${input.issuer}/oauth/authorize?${new URLSearchParams({ client_id: input.clientId, request_uri: input.requestUri })}`
   if ('module' in def) {
     const fn = await loadModule(def)
-    return new URL(String(await fn({ ...input, fetch: browser.fetch })))
+    const account = { handle: input.handle, did: input.did, password: input.password }
+    const oauth = { issuer: input.issuer, clientId: input.clientId, requestUri: input.requestUri, authorizeUrl, consent: input.consent }
+    return new URL(String(await fn({ account, oauth, fetch: browser.fetch })))
   }
 
-  const authorize = `/oauth/authorize?${new URLSearchParams({ client_id: input.clientId, request_uri: input.requestUri })}`
   const fixed: Record<string, string> = {
-    handle: input.handle,
-    did: input.did,
-    password: input.password,
-    request_uri: input.requestUri,
-    client_id: input.clientId,
-    issuer: input.issuer,
-    origin: new URL(input.issuer).origin,
-    consent: input.consent,
-    authorize,
+    'account.handle': input.handle,
+    'account.did': input.did,
+    'account.password': input.password,
+    'oauth.issuer': input.issuer,
+    'oauth.client_id': input.clientId,
+    'oauth.request_uri': input.requestUri,
+    'oauth.authorize_url': authorizeUrl,
+    'oauth.consent': input.consent,
   }
-  let redirect: URL | undefined
-  let json: unknown
+  // response. names the step just before. The cookie jar lasts the whole sign-in.
+  let location: URL | undefined
+  let body: unknown
 
   const lookup = (name: string): string | undefined => {
     if (name in fixed) return fixed[name]
-    if (name === 'redirect') return redirect?.href
-    if (name === 'redirect.query') return redirect?.search.slice(1)
+    if (name === 'response.location') return location?.href
+    if (name === 'response.location.query') return location?.search.slice(1)
     if (name.startsWith('cookie.')) return browser.cookie(name.slice(7))
-    if (name.startsWith('json.')) {
-      let v: any = json
-      for (const key of name.slice(5).split('.')) v = v?.[key]
+    if (name.startsWith('response.body.')) {
+      let v: any = body
+      for (const key of name.slice(14).split('.')) v = v?.[key]
       return v === undefined || v === null ? undefined : typeof v === 'string' ? v : JSON.stringify(v)
     }
     return undefined
   }
   const fill = (s: string, where: string) =>
-    s.replace(VAR, (_, name: string, url?: string) => {
+    s.replace(VAR, (_, name: string, filter?: string) => {
       const v = lookup(name)
       if (v === undefined) throw new Error(`${where}: {${name}} has no value here.`)
-      return url ? encodeURIComponent(v) : v
+      return filter ? encodeURIComponent(v) : v
     })
   const deep = (v: unknown, where: string): unknown =>
     typeof v === 'string' ? fill(v, where) : Array.isArray(v) ? v.map((x) => deep(x, where)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x, where)])) : v
@@ -148,26 +198,25 @@ export async function signIn(def: SignInDef, input: SignInInput): Promise<URL> {
     if (step.when && step.when !== input.consent) continue
     const method = step.post !== undefined ? 'POST' : 'GET'
     const where = `Sign-in step ${i + 1}`
-    // Steps name paths or the server's public URLs. Either way the request goes to the PDS's own address.
     const target = new URL(fill(step.post ?? step.get!, where), input.issuer)
-    const headers: Record<string, string> = (deep(step.headers ?? {}, where) as Record<string, string>) ?? {}
-    let body: string | undefined
+    const headers = (deep(step.headers ?? {}, where) as Record<string, string>) ?? {}
+    let payload: string | undefined
     if (step.form) {
       headers['content-type'] = 'application/x-www-form-urlencoded'
-      body = new URLSearchParams(deep(step.form, where) as Record<string, string>).toString()
+      payload = new URLSearchParams(deep(step.form, where) as Record<string, string>).toString()
     } else if (step.json !== undefined) {
       headers['content-type'] = 'application/json'
-      body = JSON.stringify(deep(step.json, where))
+      payload = JSON.stringify(deep(step.json, where))
     }
-    const res = await browser.fetch(target.pathname + target.search, { method, headers, body })
+    const res = await browser.fetch(target.pathname + target.search, { method, headers, body: payload })
     const text = await res.text()
     if (res.status >= 400) throw new Error(`${where} (${method} ${target.pathname}) answered ${res.status}: ${text.slice(0, 200)}`)
-    const location = res.headers.get('location')
-    if (location) redirect = new URL(location, input.issuer)
-    json = (res.headers.get('content-type') ?? '').includes('json') ? JSON.parse(text) : undefined
+    const next = res.headers.get('location')
+    location = next ? new URL(next, input.issuer) : undefined
+    body = (res.headers.get('content-type') ?? '').includes('json') ? JSON.parse(text) : undefined
   }
 
-  const callback = def.callback ? fill(def.callback, 'oauth.callback') : redirect?.href
+  const callback = def.callback ? fill(def.callback, 'oauth.sign-in.callback') : location?.href
   if (!callback) throw new Error('The sign-in steps end without a redirect, and name no callback.')
   return new URL(callback)
 }

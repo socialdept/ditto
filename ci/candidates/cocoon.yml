@@ -90,11 +90,12 @@ configs:
       # Cocoon's server-rendered sign-in and consent forms.
       oauth:
         sign-in:
-          # Not signed in, so the authorize page sends the browser to the sign-in form, keeping the request in the query.
-          - get: '{authorize}'
-          - post: '{redirect}'
-            form: { username: '{handle}', password: '{password}', query_params: '{redirect.query}' }
-          # Signing in sends it back to the consent page.
-          - get: '{redirect}'
-          - post: /oauth/authorize
-            form: { request_uri: '{request_uri}', accept_or_reject: '{consent}' }
+          steps:
+            # Not signed in, so the authorize page sends the browser to the sign-in form, keeping the request in the query.
+            - get: '{oauth.authorize_url}'
+            - post: '{response.location}'
+              form: { username: '{account.handle}', password: '{account.password}', query_params: '{response.location.query}' }
+            # Signing in sends it back to the consent page.
+            - get: '{response.location}'
+            - post: /oauth/authorize
+              form: { request_uri: '{oauth.request_uri}', accept_or_reject: '{oauth.consent}' }

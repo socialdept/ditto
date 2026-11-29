@@ -174,46 +174,50 @@ The OAuth scenarios sign in as a loopback client (`http://localhost`, redirectin
 
 A candidate without one skips the scenarios that sign in. The metadata and PAR checks still run.
 
-**Steps.** A list of requests, each a `get` or a `post` of a path on the PDS, with an optional `form` or `json` body and `headers`. ditto keeps cookies and never follows redirects itself, so each step names where it goes next. This is Cocoon's:
+**Steps.** A list of requests under `sign-in.steps`, each a `get` or a `post` of a path on the PDS, with an optional `form` or `json` body and `headers`. ditto keeps cookies and never follows redirects itself, so each step names where it goes next. This is Cocoon's:
 
 ```yaml
 oauth:
   sign-in:
-    # Not signed in, so the authorize page sends the browser to the sign-in form.
-    - get: '{authorize}'
-    - post: '{redirect}'
-      form: { username: '{handle}', password: '{password}', query_params: '{redirect.query}' }
-    # Signing in sends it back to the consent page.
-    - get: '{redirect}'
-    - post: /oauth/authorize
-      form: { request_uri: '{request_uri}', accept_or_reject: '{consent}' }
+    steps:
+      # Not signed in, so the authorize page sends the browser to the sign-in form.
+      - get: '{oauth.authorize_url}'
+      - post: '{response.location}'
+        form: { username: '{account.handle}', password: '{account.password}', query_params: '{response.location.query}' }
+      # Signing in sends it back to the consent page.
+      - get: '{response.location}'
+      - post: /oauth/authorize
+        form: { request_uri: '{oauth.request_uri}', accept_or_reject: '{oauth.consent}' }
 ```
+
+Every value starts with where it comes from:
 
 | Value | Meaning |
 | --- | --- |
-| `{authorize}` | The authorize page's path with `client_id` and `request_uri`, as the app opens it. |
-| `{handle}`, `{did}`, `{password}` | The account signing in. |
-| `{request_uri}`, `{client_id}` | From the authorization request. |
-| `{issuer}`, `{origin}` | The PDS's issuer URL from its metadata, and its origin. |
-| `{consent}` | `accept`, or `reject` for the scenario that refuses. |
-| `{redirect}`, `{redirect.query}` | Where the last redirect pointed, and its query without the `?`. |
-| `{cookie.NAME}` | A cookie the PDS set. |
-| `{json.PATH}` | A field of the last JSON answer, such as `{json.account.did}`. |
+| `{account.handle}`, `{account.did}`, `{account.password}` | The account signing in. |
+| `{oauth.issuer}` | The PDS's issuer URL from its metadata. |
+| `{oauth.client_id}`, `{oauth.request_uri}` | From the authorization request, spelled as OAuth spells them. |
+| `{oauth.authorize_url}` | The authorize page with `client_id` and `request_uri`, as the app opens it. |
+| `{oauth.consent}` | `accept`, or `reject` for the scenario that refuses. |
+| `{response.location}`, `{response.location.query}` | Where the previous step's answer redirects, and that query without the `?`. |
+| `{response.body.PATH}` | A field of the previous step's JSON answer, such as `{response.body.account.did}`. |
+| `{cookie.NAME}` | A cookie the PDS set at any point in the sign-in. |
 
-Add `|url` to encode a value for a query string, as in `{handle|url}`. `when: accept` or `when: reject` runs a step for one consent only. The sign-in ends at the last redirect, or at `callback`, beside `sign-in`, when that names the URL, such as `callback: '{json.url}'`. Its query carries `code`, `state` and `iss`, or `error`. A step that answers 400 or more, or a value with nothing to fill it, stops the sign-in with the step's number.
+Add `|urlencode` to encode a value for a query string, as in `{account.handle|urlencode}`. `when: accept` or `when: reject` runs a step for one consent only. The sign-in ends at the last step's redirect, or at `sign-in.callback` when that names the URL, such as `callback: '{response.body.url}'`. Its query carries `code`, `state` and `iss`, or `error`. An unknown value or filter is refused when the `.ditto.yml` is read. A step that answers 400 or more, or a value with nothing to fill it, stops the sign-in with the step's number.
 
-**A module**, for a sign-in steps cannot express. `sign-in` names a TypeScript file instead, relative to the `.ditto.yml`, and the image carries it beside it:
+**A module**, for a sign-in steps cannot express. `sign-in.module` names a TypeScript file, relative to the `.ditto.yml`, and the image carries it beside it:
 
 ```yaml
 oauth:
-  sign-in: ./ditto-sign-in.ts
+  sign-in:
+    module: ./ditto-sign-in.ts
 ```
 
 ```ts
 export default async function signIn(o) {
-  // o.fetch keeps cookies, takes paths on the PDS and never follows redirects.
-  // o also has issuer, clientId, requestUri, handle, did, password and consent.
-  const page = await o.fetch(`/oauth/authorize?request_uri=${encodeURIComponent(o.requestUri)}`)
+  // o.account and o.oauth hold the same values steps name: o.account.handle, o.oauth.authorizeUrl and so on.
+  // o.fetch keeps cookies, takes paths or the server's public URLs and never follows redirects.
+  const page = await o.fetch(o.oauth.authorizeUrl)
   // ...sign in and consent...
   return callbackUrl
 }

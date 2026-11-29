@@ -33,12 +33,14 @@ afterAll(() => server.stop(true))
 
 const FORM_STEPS = parseSignIn(
   {
-    'sign-in': [
-      { get: '{authorize}' },
-      { post: '{redirect}', form: { username: '{handle}', password: '{password}', query_params: '{redirect.query}' } },
-      { get: '{redirect}' },
-      { post: '/oauth/authorize', form: { request_uri: '{request_uri}', accept_or_reject: '{consent}' } },
-    ],
+    'sign-in': {
+      steps: [
+        { get: '{oauth.authorize_url}' },
+        { post: '{response.location}', form: { username: '{account.handle}', password: '{account.password}', query_params: '{response.location.query}' } },
+        { get: '{response.location}' },
+        { post: '/oauth/authorize', form: { request_uri: '{oauth.request_uri}', accept_or_reject: '{oauth.consent}' } },
+      ],
+    },
   },
   'test',
 )!
@@ -60,7 +62,7 @@ describe('sign-in steps', () => {
   })
 
   test('name a value that is missing', async () => {
-    const def = parseSignIn({ 'sign-in': [{ get: '/x?c={cookie.none}' }] }, 'test')!
+    const def = parseSignIn({ 'sign-in': { steps: [{ get: '/x?c={cookie.none}' }] } }, 'test')!
     await expect(signIn(def, input())).rejects.toThrow('{cookie.none} has no value here')
   })
 
@@ -69,27 +71,39 @@ describe('sign-in steps', () => {
   })
 
   test('refuse malformed steps', () => {
-    expect(() => parseSignIn({ 'sign-in': [{ get: '/a', post: '/b' }] }, 'f')).toThrow('step 1 needs one of get or post')
-    expect(() => parseSignIn({ 'sign-in': [{ get: '/a', form: {} }] }, 'f')).toThrow('a get has no body')
-    expect(() => parseSignIn({ 'sign-in': [{ post: '/a', click: 'x' }] }, 'f')).toThrow('unknown keys click')
-    expect(() => parseSignIn({ 'sign-in': './x.ts', callback: '{json.url}' }, 'f')).toThrow('only goes with sign-in steps')
+    const steps = (...steps: unknown[]) => ({ 'sign-in': { steps } })
+    expect(() => parseSignIn(steps({ get: '/a', post: '/b' }), 'f')).toThrow('step 1 needs one of get or post')
+    expect(() => parseSignIn(steps({ get: '/a', form: {} }), 'f')).toThrow('a get has no body')
+    expect(() => parseSignIn(steps({ post: '/a', click: 'x' }), 'f')).toThrow('unknown keys click')
+    expect(() => parseSignIn({ 'sign-in': { module: './x.ts', callback: '{response.body.url}' } }, 'f')).toThrow('takes no steps or callback')
+  })
+
+  test('refuse unknown names, and name the new spelling of an old one', () => {
+    const get = (path: string) => ({ 'sign-in': { steps: [{ get: path }] } })
+    expect(() => parseSignIn(get('{redirect}'), 'f')).toThrow('{redirect} is now {response.location}')
+    expect(() => parseSignIn(get('/x?u={json.url}'), 'f')).toThrow('{json.url} is now {response.body.url}')
+    expect(() => parseSignIn(get('/x?h={account.handle|url}'), 'f')).toThrow('|url is now |urlencode')
+    expect(() => parseSignIn(get('/x?h={account.name}'), 'f')).toThrow('{account.name} is not a value')
+    expect(() => parseSignIn({ 'sign-in': [{ get: '/a' }] }, 'f')).toThrow('sign-in.steps')
+    expect(() => parseSignIn({ 'sign-in': './x.ts' }, 'f')).toThrow('sign-in.module')
+    expect(parseSignIn(get('/x?h={account.handle|urlencode}'), 'f')).toBeTruthy()
   })
 
   test('read a module path from a .ditto.yml', () => {
-    expect(parseExpectations('oauth:\n  sign-in: ./sign-in.ts\n', 'f').signIn).toEqual({ module: './sign-in.ts' })
+    expect(parseExpectations('oauth:\n  sign-in: { module: ./sign-in.ts }\n', 'f').signIn).toEqual({ module: './sign-in.ts' })
   })
 
   test('run a module named by a .ditto.yml, relative to it', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ditto-sign-in-'))
-    writeFileSync(join(dir, '.ditto.yml'), 'oauth:\n  sign-in: ./sign-in.ts\n')
+    writeFileSync(join(dir, '.ditto.yml'), 'oauth:\n  sign-in: { module: ./sign-in.ts }\n')
     writeFileSync(
       join(dir, 'sign-in.ts'),
       `export default async function (o) {
-        let res = await o.fetch('/oauth/authorize?request_uri=' + encodeURIComponent(o.requestUri))
-        const signin = new URL(res.headers.get('location'), o.issuer)
+        let res = await o.fetch(o.oauth.authorizeUrl)
+        const signin = new URL(res.headers.get('location'), o.oauth.issuer)
         const form = (b) => ({ method: 'POST', body: new URLSearchParams(b), headers: { 'content-type': 'application/x-www-form-urlencoded' } })
-        await o.fetch(signin.pathname, form({ username: o.handle, password: o.password, query_params: signin.search.slice(1) }))
-        res = await o.fetch('/oauth/authorize', form({ request_uri: o.requestUri, accept_or_reject: o.consent }))
+        await o.fetch(signin.pathname, form({ username: o.account.handle, password: o.account.password, query_params: signin.search.slice(1) }))
+        res = await o.fetch('/oauth/authorize', form({ request_uri: o.oauth.requestUri, accept_or_reject: o.oauth.consent }))
         return res.headers.get('location')
       }`,
     )
