@@ -10,6 +10,9 @@ The reference PDS is the source of truth. A scenario states what the protocol ex
 - **Known results live with the PDS.** A `.ditto.yml` in the PDS's own image records known failures, deliberate differences and skipped scenarios, so the expectations match the build.
 - **Suites across the protocol.** Accounts and sessions, identity, email flows, records and blobs, sync and the firehose, admin, account migration and OAuth.
 
+> [!TIP]
+> The first suites were written in one go, and they surely miss strange cases where implementations disagree. If you know one, it is the most welcome contribution there is. See [Contributing](../CONTRIBUTING.md) for the areas with no scenarios yet.
+
 ## A first look
 
 Test a candidate on a throwaway network, here a fork's build of Cocoon:
