@@ -2,11 +2,15 @@
 
 ## Installing
 
-ditto needs [Bun](https://bun.sh) and Docker. Clone the repository and install the dependencies:
+ditto needs [Bun](https://bun.sh) and Docker. Clone a release of the repository and install the dependencies:
 
 ```sh
+git clone --branch v0.1.0 https://github.com/socialdept/ditto.git
+cd ditto
 bun install
 ```
+
+`main` has the newest work and can change at any time. The [releases](https://github.com/socialdept/ditto/releases) list each version, and the [changelog](../../CHANGELOG.md) says what changed and what an upgrade needs.
 
 Check it with the scenario list:
 

@@ -2,6 +2,9 @@
 
 ditto runs the same scenarios against the reference PDS and another PDS, and reports every place the other one answers differently. Each scenario covers one behavior, as a happy path or a sad path, and every call it makes is recorded on both servers and compared.
 
+> [!IMPORTANT]
+> ditto is a young project and changes quickly. Its scenarios do not cover the whole AT Protocol spec yet, so treat a result as a lead to check against the spec. A release can change how scenarios are judged and break an existing setup. Pin a release and read the [changelog](../CHANGELOG.md) before you upgrade.
+
 The reference PDS is the source of truth. A scenario states what the protocol expects, and it runs on the reference first. When the reference disagrees with a scenario, the scenario is wrong and the run says so.
 
 - **Judged by the reference's own rules.** Responses are checked with the lexicons and libraries the reference implementation publishes (`@atproto/api`, `@atproto/lexicon`, `@atproto/repo`).
