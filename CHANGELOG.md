@@ -2,6 +2,29 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.0
+
+Scenarios are judged against the spec. Before, a PDS was judged by how it differed from the Bluesky reference PDS, so the reference's answers counted as correct even where they break the spec. Now every target is judged on its own, by each scenario's checks and the lexicons, and a comparison with another PDS is optional and reported apart.
+
+### Changed
+- **The spec verdict.** A target fails a scenario when a check in it does not hold, it crashes, or a response does not validate against its lexicon. An error name the lexicon does not declare is drift. Differences from another PDS are no longer failures.
+- **`ditto ci` starts no reference PDS by default.** The network has the candidate, a Bluesky PDS as the partner for migration, PLC and Mailpit. `--compare bluesky` adds a second Bluesky PDS to compare with.
+- **`.ditto.yml` statuses.** `fail` covers the spec verdict only, and `differs` covers differences and drift, never a spec failure. A `fail` entry that covered a difference from the reference now shows as `xpass` and fails the run. Remove it, or change it to `differs`.
+- **The Bluesky PDS is judged too.** Its known failures, formerly the `quirk` option on three scenarios, are in `ci/bluesky.ditto.yml`, applied to any target whose `implementation` is `bluesky`.
+- **Targets files.** `reference` is now `compare`, and optional. A file that names a `reference` is read as `compare`, with a notice. A target can say `"implementation": "bluesky"`.
+- **Atmosfera sandboxes.** Every PDS is a target. A run compares only with `--compare <name>`.
+- **`--candidate` is now `--target`.** The old name still works.
+- **JSON output.** `results[].candidates` is now `results[].targets`, each with an optional `comparison`, and `broken` and `quirk` are gone. The top level has `targets` and `compareWith`.
+- **JUnit output.** One test suite per target. Differences go in the output, and count as failures only with `--fail-on-differences`.
+- **`--write-expectations`** adds entries for spec failures only.
+
+### Added
+- **`--compare <name>`** compares every other target with this one, call by call, and reports each one as the same or differs.
+- **`--fail-on-differences`** fails the run on a difference from the compared target.
+
+### Removed
+- **The `quirk` scenario option** and the "disagrees with the reference" verdict. A check the Bluesky PDS fails is a spec failure on the Bluesky PDS.
+
 ## Version 0.1.0
 
 The first release, tagged from the state of `main` on 2026-11-29.

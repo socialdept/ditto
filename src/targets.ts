@@ -3,7 +3,8 @@ import { dirname, resolve } from 'node:path'
 import { loadExpectations, type ExpectationSet } from './expectations.ts'
 import { MAIL_KINDS, type MailKind } from './mail.ts'
 
-// A target is one running PDS. A targets file names them and says which one is the reference.
+// A target is one running PDS. A targets file names them, and may name one to compare the others with and one to be the
+// partner for scenarios that need a second PDS.
 
 export type Target = {
   name: string
@@ -26,18 +27,33 @@ export type Target = {
    * a candidate's comes from oauth in its .ditto.yml. Without one, the scenarios that sign in through OAuth are skipped.
    */
   signIn?: SignInDef
-  /** Path to the candidate's .ditto.yml, relative to the targets file. */
+  /**
+   * The implementation the target runs, when ditto knows it. bluesky is the Bluesky PDS: ditto supplies its sign-in and
+   * its known results, unless the target names its own .ditto.yml.
+   */
+  implementation?: Implementation
+  /** Path to the target's .ditto.yml, relative to the targets file. */
   expectations?: string
   /** The parsed expectations, filled in when the targets are loaded. */
   expectationSet?: ExpectationSet
 }
 
+export const IMPLEMENTATIONS = ['bluesky'] as const
+export type Implementation = (typeof IMPLEMENTATIONS)[number]
+
+/** ditto's own .ditto.yml for each implementation it knows. */
+export const KNOWN_RESULTS: Record<Implementation, string> = { bluesky: resolve(import.meta.dir, '../ci/bluesky.ditto.yml') }
+
 export type TargetsFile = {
-  /** Name of the target whose answers count as correct. */
-  reference: string
   /**
-   * Name of a second reference PDS, never a candidate. Scenarios that need two PDSes, such as migration, pair each
-   * target with it, so one end is always the reference implementation.
+   * Name of the target the others are compared with, call by call. The comparison is reported apart from the spec
+   * verdict, and fails the run only with --fail-on-differences.
+   */
+  compare?: string
+  /** Before 0.2, the target the others were judged against. Read as compare. */
+  reference?: string
+  /**
+   * Name of a PDS that is the other end in scenarios that need two, such as migration. It is never judged itself.
    */
   partner?: string
   targets: Target[]
@@ -52,27 +68,37 @@ export async function loadTargets(path: string): Promise<TargetsFile> {
     t.url = t.url.replace(/\/+$/, '')
     t.handleDomain = t.handleDomain.replace(/^\./, '')
     if (t.mailKind && !MAIL_KINDS.includes(t.mailKind)) throw new Error(`Target ${t.name} has mailKind "${t.mailKind}". Use ${MAIL_KINDS.join(', ')}.`)
+    if (t.implementation && !IMPLEMENTATIONS.includes(t.implementation)) throw new Error(`Target ${t.name} has implementation "${t.implementation}". Use ${IMPLEMENTATIONS.join(', ')}.`)
     if (t.expectations) t.expectationSet = await loadExpectations(resolve(dirname(path), t.expectations))
-  }
-  if (!data.targets.some((t) => t.name === data.reference)) {
-    throw new Error(`The reference "${data.reference}" is not one of the targets.`)
   }
   return data
 }
 
-export function pick(file: TargetsFile, names?: string[]): { reference: Target; partner?: Target; candidates: Target[] } {
-  const reference = file.targets.find((t) => t.name === file.reference)!
+/** Gives targets of a known implementation ditto's known results for it, when they name none of their own. */
+export async function attachKnownResults(file: TargetsFile) {
+  for (const t of file.targets) {
+    if (t.implementation && !t.expectationSet && t.name !== file.partner) t.expectationSet = await loadExpectations(KNOWN_RESULTS[t.implementation])
+  }
+}
+
+/**
+ * The targets a run judges, the one it compares with, and the partner. compareWith names the target to compare with,
+ * overriding the file's compare. names narrows the judged targets. The compared target is always run.
+ */
+export function pick(file: TargetsFile, opts: { names?: string[]; compareWith?: string } = {}): { targets: Target[]; compareWith?: Target; partner?: Target } {
+  const compareName = opts.compareWith ?? file.compare ?? file.reference
   const partner = file.partner ? file.targets.find((t) => t.name === file.partner) : undefined
   if (file.partner && !partner) throw new Error(`No target named "${file.partner}" to be the partner.`)
-  reference.signIn = REFERENCE_SIGN_IN
-  if (partner) partner.signIn = REFERENCE_SIGN_IN
-  const others = file.targets.filter((t) => t.name !== file.reference && t.name !== file.partner)
-  for (const t of others) t.signIn = t.expectationSet?.signIn
-  if (!names?.length) return { reference, partner, candidates: others }
-  const candidates = names.map((n) => {
-    const t = others.find((o) => o.name === n)
-    if (!t) throw new Error(`No candidate named "${n}". Candidates: ${others.map((o) => o.name).join(', ')}.`)
+  const judged = file.targets.filter((t) => t !== partner)
+  const compareWith = compareName ? judged.find((t) => t.name === compareName) : undefined
+  if (compareName && !compareWith) throw new Error(`No target named "${compareName}" to compare with. Targets: ${judged.map((t) => t.name).join(', ')}.`)
+  for (const t of [...judged, ...(partner ? [partner] : [])]) t.signIn = t.expectationSet?.signIn ?? (t.implementation === 'bluesky' ? REFERENCE_SIGN_IN : undefined)
+  if (!opts.names?.length) return { targets: judged, compareWith, partner }
+  const named = opts.names.map((n) => {
+    const t = judged.find((o) => o.name === n)
+    if (!t) throw new Error(`No target named "${n}". Targets: ${judged.map((o) => o.name).join(', ')}.`)
     return t
   })
-  return { reference, partner, candidates }
+  if (compareWith && !named.includes(compareWith)) named.push(compareWith)
+  return { targets: named, compareWith, partner }
 }

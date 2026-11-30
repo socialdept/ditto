@@ -13,34 +13,36 @@ const PAINT: Record<Verdict, (s: string) => string> = { pass: green, drift: yell
 const ORDER: Verdict[] = ['fail', 'xpass', 'drift', 'xfail', 'skip', 'pass']
 const MARK: Record<Verdict, string> = { fail: 'fail', xpass: 'xpas', drift: 'drft', xfail: 'xfal', skip: 'skip', pass: 'pass' }
 
+const mark = (f: { severity: string; accepted?: string }) => (f.severity === 'fail' ? red('fail') : f.severity === 'drift' ? yellow('drft') : dim(f.accepted ? 'okay' : 'note'))
+
 export function line(r: ScenarioResult): string {
   const name = `${r.id} ${dim(`(${r.kind})`)}`
   if (r.skipped) return `${dim('skip')}  ${name}  ${dim(r.skipped)}`
-  if (r.broken) return `${yellow('scen')}  ${name}  ${yellow(`reference: ${r.reference.reason}`)}`
-  const parts = r.candidates.map((c) => PAINT[c.verdict](`${c.target}:${c.verdict}`))
-  const worst = ORDER.find((v) => r.candidates.some((c) => c.verdict === v)) ?? 'pass'
-  const quirk = r.quirk ? `  ${dim(r.quirk.seen ? `reference quirk: ${r.quirk.text}` : 'reference quirk no longer seen')}` : ''
-  return `${PAINT[worst](MARK[worst])}  ${name}  ${parts.join(' ')}${quirk}`
+  const parts = r.targets.map((t) => PAINT[t.verdict](`${t.target}:${t.verdict}`) + (t.comparison?.verdict === 'differs' ? yellow(` (differs from ${t.comparison.with})`) : ''))
+  const worst = ORDER.find((v) => r.targets.some((t) => t.verdict === v)) ?? 'pass'
+  return `${PAINT[worst](MARK[worst])}  ${name}  ${parts.join(' ')}`
 }
 
 export function details(results: ScenarioResult[], verbose: boolean): string {
   const out: string[] = []
   for (const r of results) {
-    for (const c of r.candidates) {
-      if (c.verdict === 'skip' && !verbose) continue
-      if (c.verdict === 'xpass') {
-        out.push('', `${r.id}  ${dim(`on ${c.target}`)}`, `  ${red('xpas')}  Passes, but .ditto.yml says it fails ("${c.expected?.reason}"). Remove the entry.`)
+    for (const t of r.targets) {
+      if (t.verdict === 'skip' && !verbose) continue
+      const head = () => out.push('', `${r.id}  ${dim(`on ${t.target}`)}`)
+      if (t.verdict === 'xpass') {
+        head()
+        out.push(`  ${red('xpas')}  Passes, but .ditto.yml says it fails ("${t.expected?.reason}"). Remove the entry, or make it a differs entry if it was for a difference from another PDS.`)
         continue
       }
-      const quiet = c.verdict === 'xfail' && !verbose
-      const findings = quiet ? [] : c.findings.filter((f) => verbose || f.severity !== 'note')
-      if (!findings.length && !(verbose && c.expected)) continue
-      out.push('', `${r.id}  ${dim(`on ${c.target}`)}`)
-      if (c.expected) out.push(`  ${dim(`expected ${c.expected.status}: ${c.expected.reason}${c.expected.bug ? ` (${c.expected.bug})` : ''}`)}`)
-      for (const f of findings) {
-        const mark = f.severity === 'fail' ? red('fail') : f.severity === 'drift' ? yellow('drft') : dim(f.accepted ? 'okay' : 'note')
-        out.push(`  ${mark}  ${dim(`#${f.step + 1} ${f.label}`)}  ${f.detail}${f.accepted ? dim(`  accepted: ${f.accepted}`) : ''}`)
-      }
+      const quiet = t.verdict === 'xfail' && !verbose
+      const findings = quiet ? [] : t.findings.filter((f) => verbose || f.severity !== 'note')
+      const differences = (t.comparison?.findings ?? []).filter((f) => verbose || f.severity !== 'note')
+      if (!findings.length && !differences.length && !(verbose && t.expected)) continue
+      head()
+      if (t.expected) out.push(`  ${dim(`expected ${t.expected.status}: ${t.expected.reason}${t.expected.bug ? ` (${t.expected.bug})` : ''}`)}`)
+      for (const f of findings) out.push(`  ${mark(f)}  ${dim(`#${f.step + 1} ${f.label}`)}  ${f.detail}${f.accepted ? dim(`  accepted: ${f.accepted}`) : ''}`)
+      if (differences.length) out.push(`  ${dim(`compared with ${t.comparison!.with}:`)}`)
+      for (const f of differences) out.push(`    ${f.severity === 'note' ? mark(f) : yellow('diff')}  ${dim(`#${f.step + 1} ${f.label}`)}  ${f.detail}${f.accepted ? dim(`  accepted: ${f.accepted}`) : ''}`)
     }
   }
   return out.join('\n')
@@ -56,18 +58,19 @@ export function unused(idle: { target: string; entry: Expectation; known: boolea
   return out.join('\n')
 }
 
-export function summary(results: ScenarioResult[]): string {
+export function summary(results: ScenarioResult[], comparedWith?: string): string {
   const ran = results.filter((r) => !r.skipped)
-  const broken = ran.filter((r) => r.broken).length
-  const names = [...new Set(ran.flatMap((r) => r.candidates.map((c) => c.target)))]
+  const names = [...new Set(ran.flatMap((r) => r.targets.map((t) => t.target)))]
   const rows = names.map((name) => {
-    const verdicts = ran.filter((r) => !r.broken).map((r) => r.candidates.find((c) => c.target === name)?.verdict)
+    const runs = ran.map((r) => r.targets.find((t) => t.target === name))
+    const verdicts = runs.map((t) => t?.verdict)
     const counts = ORDER.slice()
       .reverse()
       .map((v) => [v, verdicts.filter((x) => x === v).length] as const)
       .filter(([v, n]) => n > 0 || v === 'pass' || v === 'fail')
-    return `${name}: ${counts.map(([v, n]) => `${n} ${v}`).join(', ')}`
+    const differs = runs.filter((t) => t?.comparison?.verdict === 'differs').length
+    const compared = comparedWith && name !== comparedWith ? `, ${differs} differ from ${comparedWith}` : ''
+    return `${name}: ${counts.map(([v, n]) => `${n} ${v}`).join(', ')}${compared}`
   })
-  const tail = [`${ran.length} scenarios`, broken ? `${broken} disagree with the reference` : '', `${results.length - ran.length} skipped`].filter(Boolean)
-  return ['', ...rows, dim(tail.join(', '))].join('\n')
+  return ['', ...rows, dim(`${ran.length} scenarios, ${results.length - ran.length} skipped`)].join('\n')
 }

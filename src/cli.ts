@@ -1,19 +1,20 @@
 #!/usr/bin/env bun
-// ditto runs the same scenarios against the reference PDS and other PDSes, and reports where they differ.
+// ditto runs scenarios against PDSes and judges each one against the AT Protocol spec. It can also compare them with
+// one another, call by call.
 
 import { Glob } from 'bun'
 import { mkdir, rm } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { atmosTargets } from './atmos.ts'
-import { candidateFile, down, logs, targets as ciTargets, up, type Network } from './ci.ts'
+import { COMPARABLE, candidateFile, down, logs, targets as ciTargets, up, type Network } from './ci.ts'
 import { docker } from './docker.ts'
 import { baseline, loadExpectations, scenarioMatches, type Expectation } from './expectations.ts'
 import { junit } from './junit.ts'
 import { details, line, summary, unused } from './report.ts'
-import { run, type ScenarioResult } from './runner.ts'
+import { failed, run, type ScenarioResult } from './runner.ts'
 import type { Scenario, Suite } from './scenario.ts'
-import { loadTargets, pick, type TargetsFile } from './targets.ts'
+import { attachKnownResults, loadTargets, pick, type TargetsFile } from './targets.ts'
 import { timings } from './timings.ts'
 
 const root = join(dirname(import.meta.path), '..')
@@ -24,7 +25,7 @@ const HANDOFF = 'reports/.handoff.json'
 const usage = `Usage: ditto <command> [options]
 
 Commands:
-  run              Run scenarios against the reference and every candidate
+  run              Run scenarios against every target and judge each one against the spec
   ci <candidate>   Start a throwaway network with the candidate, run the scenarios on it, and remove it.
                    The candidate is a built-in name (cocoon) or a compose file. Needs only Docker
   list             List the scenarios and their ids
@@ -32,16 +33,18 @@ Commands:
 Options:
   --atmos <sandbox>              Take targets from an Atmosfera sandbox and run on its network
   --targets <file>               Take targets from a JSON file
-  --candidate <name>             Compare only this candidate (repeatable)
-  --expectations [name=]<file>   A candidate's .ditto.yml. The name can be left out when there is one candidate.
-  --write-expectations <file>    Add a fail entry for every scenario the candidate fails, keeping existing entries
+  --target <name>                Run only this target (repeatable). --candidate is the old name
+  --compare <name>               Also compare every other target with this one, call by call. With ci: bluesky
+  --fail-on-differences          Fail the run when a target differs from the compared one
+  --expectations [name=]<file>   A target's .ditto.yml. The name can be left out when there is one target under test.
+  --write-expectations <file>    Add a fail entry for every scenario the target fails, keeping existing entries
   --suite <prefix>               Only suites whose name starts with this, such as server.sessions. Repeatable
   --grep <text>                  Only scenarios whose title contains this
   --kind <happy|sad>             Only happy or only sad paths
   --concurrency <n>              Scenarios run at once (default 4)
   --json <file>                  Write the full results, every call included, to this file
-  --junit <file>                 Write JUnit XML for CI, one test case per scenario and candidate
-  --timings                      Show response times per method, reference against each candidate
+  --junit <file>                 Write JUnit XML for CI, one test case per scenario and target
+  --timings                      Show response times per method and target
   --verbose                      Show notes, accepted differences and known failures as well
 
 ci options:
@@ -55,7 +58,10 @@ const { values, positionals } = parseArgs({
   options: {
     atmos: { type: 'string' },
     targets: { type: 'string' },
+    target: { type: 'string', multiple: true },
     candidate: { type: 'string', multiple: true },
+    compare: { type: 'string' },
+    'fail-on-differences': { type: 'boolean' },
     expectations: { type: 'string', multiple: true },
     'write-expectations': { type: 'string' },
     suite: { type: 'string', multiple: true },
@@ -87,15 +93,19 @@ function selected(all: Scenario[]) {
     .filter((s) => !values.kind || s.kind === values.kind)
 }
 
-/** Loads --expectations onto the candidates, on the host, so the files need not be inside the container. */
+const named = () => [...(values.target ?? []), ...(values.candidate ?? [])]
+/** The name of the target the run compares with, from --compare or the targets file. */
+const comparedName = (targets: TargetsFile) => values.compare ?? targets.compare ?? targets.reference
+
+/** Loads --expectations onto the targets under test, on the host, so the files need not be inside the container. */
 async function attachExpectations(targets: TargetsFile) {
-  const candidates = targets.targets.filter((t) => t.name !== targets.reference && t.name !== targets.partner && (!values.candidate?.length || values.candidate.includes(t.name)))
+  const candidates = targets.targets.filter((t) => t.name !== targets.partner && t.name !== comparedName(targets) && (!named().length || named().includes(t.name)))
   for (const arg of values.expectations ?? []) {
     const eq = arg.indexOf('=')
     const name = eq > 0 ? arg.slice(0, eq) : undefined
     const path = eq > 0 ? arg.slice(eq + 1) : arg
     const target = name ? candidates.find((c) => c.name === name) : candidates.length === 1 ? candidates[0] : undefined
-    if (!target) throw new Error(name ? `No candidate named "${name}".` : 'Name the candidate, as --expectations <name>=<file>, when there is more than one.')
+    if (!target) throw new Error(name ? `No target named "${name}".` : 'Name the target, as --expectations <name>=<file>, when there is more than one.')
     target.expectationSet = await loadExpectations(resolve(path))
   }
 }
@@ -153,10 +163,11 @@ const shown = (path: string) => (relative(process.cwd(), path).startsWith('..') 
 
 async function writeBaseline(results: ScenarioResult[], targets: TargetsFile) {
   const path = resolve(values['write-expectations']!)
-  const names = [...new Set(results.flatMap((r) => r.candidates.map((c) => c.target)))]
-  if (names.length !== 1) throw new Error('--write-expectations needs exactly one candidate. Pick one with --candidate.')
+  const compared = comparedName(targets)
+  const names = [...new Set(results.flatMap((r) => r.targets.map((t) => t.target)))].filter((n) => n !== compared)
+  if (names.length !== 1) throw new Error('--write-expectations needs exactly one target under test. Pick one with --target.')
   const target = targets.targets.find((t) => t.name === names[0])
-  const failing = results.filter((r) => r.candidates.some((c) => c.verdict === 'fail' || c.verdict === 'drift')).map((r) => r.id)
+  const failing = results.filter((r) => r.targets.some((t) => t.target === names[0] && t.verdict === 'fail')).map((r) => r.id)
     .sort()
   const existing = target?.expectationSet ?? (await Bun.file(path).exists() ? await loadExpectations(path) : undefined)
   await Bun.write(path, baseline(existing, failing, new Date().toISOString().slice(0, 10)))
@@ -204,9 +215,11 @@ async function main(): Promise<number> {
     return 1
   }
 
-  const { reference, partner, candidates } = pick(targets, values.candidate)
-  if (!candidates.length) {
-    console.error('There are no candidates to compare with the reference.')
+  if (targets.reference && !targets.compare) console.log('The targets file names a reference. Since 0.2 it is called compare, and targets are judged against the spec.')
+  await attachKnownResults(targets)
+  const { targets: judged, compareWith, partner } = pick(targets, { names: named(), compareWith: values.compare })
+  if (!judged.length) {
+    console.error('There are no targets to run.')
     return 1
   }
   if (!scenarios.length) {
@@ -214,13 +227,14 @@ async function main(): Promise<number> {
     return 1
   }
 
-  console.log(`Reference ${reference.name} (${reference.url}), candidates ${candidates.map((c) => `${c.name} (${c.url})`).join(', ')}${partner ? `, partner ${partner.name}` : ''}`)
-  for (const c of candidates) {
+  console.log(`Targets ${judged.map((t) => `${t.name} (${t.url})`).join(', ')}${compareWith ? `, compared with ${compareWith.name}` : ''}${partner ? `, partner ${partner.name}` : ''}`)
+  for (const c of judged) {
     if (c.expectationSet) console.log(`Expectations for ${c.name} from ${c.expectationSet.source}, ${c.expectationSet.expectations.length} entries`)
   }
   console.log('')
-  const { results, used } = await run(scenarios, reference, candidates, {
+  const { results, used } = await run(scenarios, judged, {
     partner,
+    compareWith,
     concurrency: Number(values.concurrency ?? 4),
     onResult: (r) => console.log(line(r)),
   })
@@ -228,7 +242,7 @@ async function main(): Promise<number> {
 
   // An entry did nothing if it names no scenario at all, or names scenarios that ran without needing it.
   const ranIds = scenarios.map((s) => s.id)
-  const idle = candidates.flatMap((c) =>
+  const idle = judged.flatMap((c) =>
     (c.expectationSet?.expectations ?? [])
       .filter((e: Expectation) => !used.has(e))
       .map((e: Expectation) => ({ target: c.name, entry: e, known: all.some((s) => scenarioMatches(e.scenario, s.id)), ran: ranIds.some((id) => scenarioMatches(e.scenario, id)) }))
@@ -236,23 +250,24 @@ async function main(): Promise<number> {
   )
   const idleText = unused(idle)
   if (idleText) console.log(idleText)
-  console.log(summary(results))
+  console.log(summary(results, compareWith?.name))
 
   if (values.json) {
     await mkdir(dirname(resolve(values.json)), { recursive: true })
-    await Bun.write(values.json, JSON.stringify({ reference: reference.name, candidates: candidates.map((c) => c.name), results }, null, 2))
+    await Bun.write(values.json, JSON.stringify({ targets: judged.map((t) => t.name), compareWith: compareWith?.name, results }, null, 2))
     if (values.json !== HANDOFF) console.log(`\nResults written to ${shown(resolve(values.json))}`)
   }
   if (values.junit) {
     await mkdir(dirname(resolve(values.junit)), { recursive: true })
-    await Bun.write(values.junit, junit(results, candidates.map((c) => c.name)))
+    await Bun.write(values.junit, junit(results, judged.map((t) => t.name), !!values['fail-on-differences']))
     console.log(`JUnit written to ${shown(resolve(values.junit))}`)
   }
-  if (values.timings) console.log(`\n${timings(results, reference.name, candidates.map((c) => c.name))}`)
+  if (values.timings) console.log(`\n${timings(results, judged.map((t) => t.name))}`)
   if (values['write-expectations']) await writeBaseline(results, targets)
 
-  const failed = results.some((r) => r.broken || r.candidates.some((c) => c.verdict === 'fail' || c.verdict === 'xpass'))
-  return failed ? 1 : 0
+  // The target compared with decides nothing when other targets are under test. Its own results are still shown.
+  const underTest = judged.filter((t) => t !== compareWith || judged.length === 1).map((t) => t.name)
+  return failed(results, underTest, !!values['fail-on-differences']) ? 1 : 0
 }
 
 async function ci(arg: string | undefined): Promise<number> {
@@ -261,6 +276,10 @@ async function ci(arg: string | undefined): Promise<number> {
     return 1
   }
   const file = candidateFile(arg)
+  if (values.compare && !COMPARABLE.includes(values.compare)) {
+    console.error(`ditto ci can compare with ${COMPARABLE.join(', ')}. To compare with another PDS, run it yourself and use ditto run --targets.`)
+    return 1
+  }
   let net: Network | undefined
   // One teardown, however many ways the run ends: the run finishing, a signal, or the run container being removed.
   let finishing: Promise<number> | undefined
@@ -288,7 +307,7 @@ async function ci(arg: string | undefined): Promise<number> {
     })
   }
   try {
-    net = await up(file, values.image)
+    net = await up(file, values.image, !!values.compare)
     const targets = await ciTargets(net)
     await attachExpectations(targets)
     return await finish(await inNetwork(net.network, targets, `${net.project}-run`))

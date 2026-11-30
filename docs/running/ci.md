@@ -4,7 +4,7 @@
 bun src/cli.ts ci cocoon --image my-pds-build --junit reports/ditto.xml
 ```
 
-This starts a network of its own: the reference PDS, a second reference PDS as the [partner](../scenarios/partner.md), a PLC directory, a [Mailpit](https://mailpit.axllent.org) mail catcher and the candidate. It waits until every service is healthy, runs the scenarios in a container on that network, and removes it all, containers, volumes and network, however the run ends. Each run has its own project name and fresh secrets, keeps no data and publishes no ports, so runs never clash. A failed run writes every service's log to `reports/<project>.log`.
+This starts a network of its own: the candidate, a Bluesky PDS as the [partner](../scenarios/partner.md), a PLC directory and a [Mailpit](https://mailpit.axllent.org) mail catcher. With `--compare bluesky`, a second Bluesky PDS starts as well, and the candidate is compared with it. It waits until every service is healthy, runs the scenarios in a container on that network, and removes it all, containers, volumes and network, however the run ends. Each run has its own project name and fresh secrets, keeps no data and publishes no ports, so runs never clash. A failed run writes every service's log to `reports/<project>.log`.
 
 ## The candidate
 
@@ -26,6 +26,7 @@ An image without a `.ditto.yml` of its own can get one from the candidate file, 
 | Option | Meaning |
 | --- | --- |
 | `--image <image>` | The candidate image to test, such as a fork's build. Sets `DITTO_CANDIDATE_IMAGE` for the compose file. |
+| `--compare bluesky` | Start a Bluesky PDS and compare the candidate with it. Its own spec results are shown, from its known results in [`ci/bluesky.ditto.yml`](../../ci/bluesky.ditto.yml), and do not change the exit status. |
 | `--logs <file>` | Where a failed run writes the service logs. |
 | `--keep` | Leave the network running after the run, to look into it. |
 

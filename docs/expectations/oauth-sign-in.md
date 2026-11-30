@@ -1,8 +1,8 @@
 # OAuth sign-in
 
-The OAuth scenarios sign in as a loopback client (`http://localhost`, redirecting to `http://127.0.0.1/callback`), with PKCE and a DPoP key, as a native app does. PAR, the token endpoint, revocation and the XRPC calls are protocol, so they are recorded and compared. Signing in and consenting happen on the server's own pages, which no spec describes, so the PDS says how to get through them, under `oauth` in its [.ditto.yml](ditto-yml.md). ditto plays that part like a browser, unrecorded, and takes the authorization code from where it ends. The reference and the partner use the reference's own, written the same way in [`src/reference-sign-in.yml`](../../src/reference-sign-in.yml).
+The OAuth scenarios sign in as a loopback client (`http://localhost`, redirecting to `http://127.0.0.1/callback`), with PKCE and a DPoP key, as a native app does. PAR, the token endpoint, revocation and the XRPC calls are protocol, so they are recorded and judged. Signing in and consenting happen on the server's own pages, which no spec describes, so the PDS says how to get through them, under `oauth` in its [.ditto.yml](ditto-yml.md). ditto plays that part like a browser, unrecorded, and takes the authorization code from where it ends. A Bluesky PDS target uses the Bluesky PDS's own, written the same way in [`src/reference-sign-in.yml`](../../src/reference-sign-in.yml).
 
-A candidate without one skips the scenarios that sign in. The metadata and PAR checks still run.
+A PDS without one skips the scenarios that sign in. The metadata and PAR checks still run.
 
 ## Steps
 

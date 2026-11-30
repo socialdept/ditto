@@ -348,6 +348,6 @@ export default suite('migration.account', [
       const repo = t.partner.ok(await t.partner.query('com.atproto.sync.getRepo', { query: { did: other.did } }))
       t.fails(await t.procedure('com.atproto.repo.importRepo', { auth: { bearer: s.accessJwt }, bytes: { data: repo.bytes!, type: CAR } }), 400)
     },
-    { ...needs, quirk: "The reference PDS accepts a CAR whose commit is another account's, signed by another key." },
+    needs,
   ),
 ])

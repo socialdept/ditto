@@ -18,6 +18,8 @@ export type Network = {
   /** The candidate compose file. */
   file: string
   env: Record<string, string>
+  /** Whether the network has a Bluesky PDS to compare with. */
+  compare: boolean
 }
 
 /** A built-in candidate's name, such as cocoon, or the path of a compose file. */
@@ -34,7 +36,7 @@ const secret = () => hex(crypto.getRandomValues(new Uint8Array(16)))
 const rotationKey = async () => hex(await (await Secp256k1Keypair.create({ exportable: true })).export())
 
 async function compose(net: Network, args: string[], quiet = true) {
-  const proc = Bun.spawn(['docker', 'compose', '-p', net.project, '-f', BASE, '-f', net.file, ...args], {
+  const proc = Bun.spawn(['docker', 'compose', '-p', net.project, '-f', BASE, '-f', net.file, ...(net.compare ? ['--profile', 'compare'] : []), ...args], {
     env: { ...process.env, ...net.env },
     stdout: quiet ? 'pipe' : 'inherit',
     stderr: quiet ? 'pipe' : 'inherit',
@@ -43,8 +45,11 @@ async function compose(net: Network, args: string[], quiet = true) {
   return { out, err: err.trim(), code }
 }
 
-/** Starts the network and waits until every service is healthy. */
-export async function up(file: string, image?: string): Promise<Network> {
+/** The implementations `ditto ci` can start to compare with. */
+export const COMPARABLE = ['bluesky']
+
+/** Starts the network and waits until every service is healthy. With compare, it adds a Bluesky PDS to compare with. */
+export async function up(file: string, image?: string, compare = false): Promise<Network> {
   const project = `ditto-ci-${secret().slice(0, 8)}`
   const env: Record<string, string> = {
     DITTO_ADMIN_PASSWORD: secret(),
@@ -56,8 +61,8 @@ export async function up(file: string, image?: string): Promise<Network> {
     // DITTO_DEFAULT_IMAGE tells a candidate file its own default image runs, for settings only that image needs.
     ...(image ? { DITTO_CANDIDATE_IMAGE: image } : { DITTO_DEFAULT_IMAGE: '1' }),
   }
-  const net = { project, network: `${project}_default`, file, env }
-  console.log(`Starting ${project}: the reference PDS, a partner, PLC, Mailpit and ${basename(file, '.yml')}`)
+  const net = { project, network: `${project}_default`, file, env, compare }
+  console.log(`Starting ${project}: ${basename(file, '.yml')}, ${compare ? 'a Bluesky PDS to compare with, ' : ''}a partner, PLC and Mailpit`)
   const res = await compose(net, ['up', '-d', '--wait', '--wait-timeout', String(WAIT_SECONDS)])
   if (res.code !== 0) {
     const error = new Error(`The network did not become healthy within ${WAIT_SECONDS} s.\n${res.err}`) as Error & { network: Network }
@@ -67,21 +72,21 @@ export async function up(file: string, image?: string): Promise<Network> {
   return net
 }
 
-/** The targets on a running network: ref, the partner, and the candidate as its labels describe it. */
+/** The targets on a running network: the candidate as its labels describe it, the partner, and bluesky when compared with. */
 export async function targets(net: Network): Promise<TargetsFile> {
   const labels = await serviceLabels(net, 'candidate')
   const handleDomain = labels['ditto.handle-domain']
   if (!handleDomain) throw new Error(`${net.file} gives the candidate no ditto.handle-domain label.`)
   const name = labels['ditto.name'] || basename(net.file).replace(/\.ya?ml$/, '')
   const common = { adminPassword: net.env.DITTO_ADMIN_PASSWORD, plc: 'http://plc:2582', mail: 'http://mailpit:8025', mailKind: 'mailpit' as const }
-  const reference = (service: string): Target => ({ name: service, url: `http://${service}:3000`, handleDomain: `${service}.ditto.test`, publicHost: `${service}.ditto.test`, ...common })
+  const bluesky = (name: string, service: string): Target => ({ name, implementation: 'bluesky', url: `http://${service}:3000`, handleDomain: `${service}.ditto.test`, publicHost: `${service}.ditto.test`, ...common })
   return {
-    reference: 'ref',
+    ...(net.compare ? { compare: 'bluesky' } : {}),
     partner: 'partner',
     targets: [
-      reference('ref'),
-      reference('partner'),
       { name, url: 'http://candidate:3000', handleDomain, publicHost: labels['ditto.public-host'] || 'candidate.ditto.test', ...common, expectationSet: await fromContainer(net.project, 'candidate') },
+      ...(net.compare ? [bluesky('bluesky', 'ref')] : []),
+      bluesky('partner', 'partner'),
     ],
   }
 }

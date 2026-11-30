@@ -1,16 +1,22 @@
 # ditto
 
-ditto runs the same scenarios against the reference PDS and another PDS, and reports every place the other one answers differently. Each scenario covers one behavior, as a happy path or a sad path. Every call it makes is recorded on both servers, normalized and compared, and responses are judged with the reference implementation's own lexicons and libraries. A PDS keeps its known results in a `.ditto.yml` that its image carries. To learn all about it, head over to [the documentation](https://socialde.pt/docs/ditto).
+ditto runs scenarios against a PDS and judges its answers against the AT Protocol spec. Each scenario covers one behavior, as a happy path or a sad path, and states what the protocol expects of it. Responses are checked against the lexicons, and repositories and proofs are verified. ditto can also compare a PDS with another one, such as the Bluesky PDS, call by call, and reports the differences next to the spec verdict. A PDS keeps its known results in a `.ditto.yml` that its image carries. To learn all about it, head over to [the documentation](https://socialde.pt/docs/ditto).
 
 > [!IMPORTANT]
 > ditto is a young project and changes quickly. Its scenarios do not cover the whole AT Protocol spec yet, so treat a result as a lead to check against the spec. A release can change how scenarios are judged and break an existing setup. Pin a release and read the [changelog](CHANGELOG.md) before you upgrade.
 
 Here are a few short examples of what you can do.
 
-Test a PDS image on a throwaway network with the reference PDS, a partner, a PLC directory and a mail catcher. It needs only Docker:
+Test a PDS image on a throwaway network with a partner PDS, a PLC directory and a mail catcher. It needs only Docker:
 
 ```sh
 bun src/cli.ts ci cocoon --image my-pds-build --junit reports/ditto.xml
+```
+
+Compare it with the Bluesky PDS as well, call by call:
+
+```sh
+bun src/cli.ts ci cocoon --image my-pds-build --compare bluesky
 ```
 
 Run against PDSes you already have, named in a targets file:
