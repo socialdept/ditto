@@ -123,7 +123,7 @@ export default suite('repo.records', [
     t.ok(await t.procedure('com.atproto.repo.createRecord', { auth, body: { repo: s.did, collection: NOTE, rkey: 'once', record: note('x') } }))
     t.fails(await t.procedure('com.atproto.repo.createRecord', { label: 'createRecord again', auth, body: { repo: s.did, collection: NOTE, rkey: 'once', record: note('y') } }), 400)
     t.check((await t.query('com.atproto.repo.getRecord', { label: 'getRecord keeps the first', query: { repo: s.did, collection: NOTE, rkey: 'once' } })).body?.value?.body === 'x', 'The first record was replaced.')
-  }, { quirk: 'answers 500 InternalServerError, not 400' }),
+  }),
 
   sad('createRecord refuses an invalid rkey', async (t) => {
     const s = await t.createAccount('badrkey')

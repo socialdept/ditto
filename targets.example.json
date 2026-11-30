@@ -1,9 +1,10 @@
 {
-  "reference": "ref",
+  "compare": "ref",
   "partner": "partner",
   "targets": [
     {
       "name": "ref",
+      "implementation": "bluesky",
       "url": "http://ref:3000",
       "handleDomain": "ref.example.test",
       "adminPassword": "change-me",
@@ -13,6 +14,7 @@
     },
     {
       "name": "partner",
+      "implementation": "bluesky",
       "url": "http://partner:3000",
       "handleDomain": "partner.example.test",
       "adminPassword": "change-me",

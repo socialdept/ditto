@@ -28,7 +28,6 @@ export default suite('server.lifecycle', [
       t.ok(await t.procedure('com.atproto.server.createAppPassword', { auth: { bearer: s.accessJwt }, body: { name: 'twice' } }))
       t.fails(await t.procedure('com.atproto.server.createAppPassword', { label: 'createAppPassword again', auth: { bearer: s.accessJwt }, body: { name: 'twice' } }), 400)
     },
-    { quirk: 'The reference PDS answers 500 to a duplicate app password name, from the unique constraint in its database.' },
   ),
 
   happy('revokeAppPassword stops the password signing in', async (t) => {

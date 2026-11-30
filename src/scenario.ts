@@ -26,11 +26,6 @@ export type Scenario = {
   title: string
   kind: Kind
   needs?: Need[]
-  /**
-   * A known way the reference breaks the protocol here. The scenario's expectations still judge every target, but the
-   * reference's own failure is reported instead of marking the scenario broken, and differences from it are notes.
-   */
-  quirk?: string
   run: (t: Context) => Promise<void>
 }
 

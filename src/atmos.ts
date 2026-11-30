@@ -20,9 +20,9 @@ export async function atmosTargets(sandbox: string): Promise<TargetsFile & { net
   const compose = (await Bun.file(join(dir, 'generated/compose.json')).json().catch(() => ({}))) as { services?: Record<string, unknown> }
   const mail = compose.services?.mail ? 'http://mail:8080' : undefined
 
-  // The first reference PDS is the reference, a second one the partner for scenarios that need two PDSes.
-  const [reference, partner] = m.pds.filter((p) => (p.flavor ?? 'reference') === 'reference')
-  if (!reference) throw new Error(`Sandbox "${sandbox}" has no reference PDS to compare against.`)
+  // Atmosfera's reference flavor is the Bluesky PDS. A second one is the partner for scenarios that need two PDSes.
+  const bluesky = (p: Manifest['pds'][number]) => (p.flavor ?? 'reference') === 'reference'
+  const partner = m.pds.filter(bluesky)[1]
 
   const targets: Target[] = []
   for (const [i, p] of m.pds.entries()) {
@@ -36,8 +36,8 @@ export async function atmosTargets(sandbox: string): Promise<TargetsFile & { net
       plc: 'http://plc:2582',
       mail: p.email === false ? undefined : mail,
       mailKind: 'atmosfera',
-      expectationSet: p.name === reference.name || p.name === partner?.name ? undefined : await fromContainer(m.project, p.name),
+      ...(bluesky(p) ? { implementation: 'bluesky' as const } : { expectationSet: await fromContainer(m.project, p.name) }),
     })
   }
-  return { reference: reference.name, partner: partner?.name, targets, network: `${m.project}_net` }
+  return { partner: partner?.name, targets, network: `${m.project}_net` }
 }

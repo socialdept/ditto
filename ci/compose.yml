@@ -1,5 +1,5 @@
-# The network `ditto ci` runs: the reference PDS, a partner reference PDS for migration, a PLC directory and a Mailpit
-# mail catcher. The candidate comes from its own compose file, which adds a service named `candidate`. See
+# The network `ditto ci` runs: a Bluesky PDS as the partner for migration, a PLC directory and a Mailpit mail catcher.
+# A second Bluesky PDS, ref, starts only with the compare profile, for runs that compare with it. The candidate comes from its own compose file, which adds a service named `candidate`. See
 # candidates/cocoon.yml. Plain HTTP between containers, no host ports. Secrets are made fresh for each run.
 
 x-health: &health
@@ -62,6 +62,7 @@ services:
 
   ref:
     <<: *pds
+    profiles: [compare]
     hostname: ref.ditto.test
     networks: { default: { aliases: [ref.ditto.test] } }
     tmpfs: [/data]

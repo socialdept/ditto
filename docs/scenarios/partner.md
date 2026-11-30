@@ -1,12 +1,12 @@
 # The partner PDS
 
-Migration needs a second PDS. A second reference PDS becomes the **partner**: never a candidate, it is the other end of each move, so every move has the reference implementation on one side.
+Migration needs a second PDS. It is the **partner**: never judged itself, it is the other end of each move. It runs the Bluesky PDS, because a move needs a PDS whose side of it is known to work.
 
 | Runs on | The partner |
 | --- | --- |
 | [`ditto ci`](../running/ci.md) | The network's `partner` service. |
-| [An Atmosfera sandbox](../running/atmosfera.md) | The sandbox's second reference PDS. |
-| [A targets file](../running/targets.md) | The target named by `"partner"`, beside `"reference"`. |
+| [An Atmosfera sandbox](../running/atmosfera.md) | The sandbox's second PDS of the reference flavor. |
+| [A targets file](../running/targets.md) | The target named by `"partner"`. |
 
  Scenarios that need it declare `{ needs: ['partner'] }` and are skipped without one.
 

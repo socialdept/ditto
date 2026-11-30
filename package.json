@@ -1,7 +1,7 @@
 {
   "name": "ditto",
   "version": "0.1.0",
-  "description": "Runs the same scenarios against the reference PDS and another PDS, and reports where they differ",
+  "description": "Runs scenarios against PDSes and judges each one against the AT Protocol spec",
   "type": "module",
   "private": true,
   "license": "MIT",

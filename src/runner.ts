@@ -1,4 +1,6 @@
-// Runs scenarios on the reference and every candidate at once, then compares what each candidate answered.
+// Runs scenarios on every target at once. Each target is judged on its own against the spec: the scenario's own checks
+// and the lexicons. When a run names a target to compare with, every other target's calls are also compared with that
+// target's, and the differences are reported apart from the spec verdict.
 
 import { compare, type Entry, type Finding } from './compare.ts'
 import { entriesFor, findingMatches, type Expectation } from './expectations.ts'
@@ -8,7 +10,7 @@ import type { Target } from './targets.ts'
 
 export type TargetRun = {
   target: string
-  /** passed: every expectation held. failed: an expectation did not. crashed: the scenario threw something else. */
+  /** passed: every check held. failed: a check did not. crashed: the scenario threw something else. */
   outcome: 'passed' | 'failed' | 'crashed'
   reason?: string
   calls: Entry[]
@@ -16,16 +18,30 @@ export type TargetRun = {
 }
 
 /**
- * pass, drift and fail come from the comparison. The rest come from the candidate's .ditto.yml:
- * xfail failed as declared, xpass passed although declared to fail (fails the run), skip was not run.
+ * The spec verdict. pass, drift and fail come from the scenario's checks and the lexicons: fail is a broken check or a
+ * response the lexicon refuses, drift a lexicon finding that is not a failure, such as an undeclared error name. The rest
+ * come from the target's .ditto.yml: xfail failed as declared, xpass passed although declared to fail (fails the run),
+ * skip was not run.
  */
 export type Verdict = 'pass' | 'drift' | 'fail' | 'xfail' | 'xpass' | 'skip'
 
-export type CandidateResult = TargetRun & {
+export type JudgedFinding = Finding & { accepted?: string }
+
+/** How a target's calls compare with those of the target the run compares with. */
+export type Comparison = {
+  with: string
+  /** same: nothing differs, or every difference is accepted by a differs entry. differs: something does. */
+  verdict: 'same' | 'differs'
+  findings: JudgedFinding[]
+}
+
+export type TargetResult = TargetRun & {
   verdict: Verdict
-  findings: (Finding & { accepted?: string })[]
+  findings: JudgedFinding[]
   /** The .ditto.yml entry that decided the verdict, when one did. */
   expected?: Pick<Expectation, 'status' | 'reason' | 'bug'>
+  /** Present when the run compares with another target and both ran this scenario. */
+  comparison?: Comparison
 }
 
 export type ScenarioResult = {
@@ -33,12 +49,7 @@ export type ScenarioResult = {
   suite: string
   title: string
   kind: Scenario['kind']
-  /** The reference did not meet the scenario's own expectations, so the scenario needs fixing. */
-  broken: boolean
-  /** The scenario's known reference quirk, and whether the reference still shows it. */
-  quirk?: { text: string; seen: boolean }
-  reference: TargetRun
-  candidates: CandidateResult[]
+  targets: TargetResult[]
   skipped?: string
 }
 
@@ -94,40 +105,44 @@ function entry(c: Call, n: Normalizer): Entry & { lexicon?: Call['lexicon']; ms:
   }
 }
 
-function judge(reference: TargetRun, candidate: TargetRun, quirk?: string) {
-  // Against a reference with a known quirk, differences from it are only notes. The expectations decide.
-  const findings = compare(reference.calls, candidate.calls).map((f) => (quirk ? { ...f, severity: 'note' as const } : f))
-  candidate.calls.forEach((c: Entry & { lexicon?: Call['lexicon'] }, step) => {
+/** The spec findings for one target's run: its broken check, if any, and what the lexicons say about its calls. */
+export function specFindings(run: TargetRun): Finding[] {
+  const findings: Finding[] = []
+  run.calls.forEach((c: Entry & { lexicon?: Call['lexicon'] }, step) => {
     if (!c.lexicon) return
-    // An error name the reference also returns is the reference's choice, so only the diff reports it.
-    if (c.lexicon.kind === 'error-name' && c.error === reference.calls[step]?.error) return
-    const severity = c.lexicon.kind === 'output' ? 'fail' : 'drift'
-    findings.push({ severity, step, label: c.label, detail: `Lexicon: ${c.lexicon.detail}` })
+    findings.push({ severity: c.lexicon.kind === 'output' ? 'fail' : 'drift', step, label: c.label, detail: `Lexicon: ${c.lexicon.detail}` })
   })
-  if (candidate.outcome !== 'passed' && (reference.outcome === 'passed' || quirk)) {
-    findings.unshift({ severity: 'fail', step: candidate.calls.length - 1, label: 'expectation', detail: candidate.reason ?? 'Failed.' })
+  if (run.outcome !== 'passed') {
+    findings.unshift({ severity: 'fail', step: Math.max(0, run.calls.length - 1), label: 'expectation', detail: run.reason ?? 'Failed.' })
   }
-  return { ...candidate, verdict: verdictOf(findings), findings }
+  return findings
 }
 
 function verdictOf(findings: Finding[]): Verdict {
   return findings.some((f) => f.severity === 'fail') ? 'fail' : findings.some((f) => f.severity === 'drift') ? 'drift' : 'pass'
 }
 
-/** Applies a candidate's own expectations. Records which entries did something, so unused ones can be reported. */
-export function applyExpectations(result: CandidateResult, entries: Expectation[], used: Set<Expectation>): CandidateResult {
-  let findings = result.findings
+/** Marks the findings a differs entry covers as accepted notes. A failure is never accepted: that is what fail is for. */
+function accept(findings: JudgedFinding[], entries: Expectation[], used: Set<Expectation>, failuresToo: boolean): JudgedFinding[] {
+  let out = findings
   for (const e of entries.filter((e) => e.status === 'differs')) {
-    findings = findings.map((f) => {
-      if (f.severity === 'note' || !findingMatches(e.match, f)) return f
+    out = out.map((f) => {
+      if (f.severity === 'note' || (f.severity === 'fail' && !failuresToo) || !findingMatches(e.match, f)) return f
       used.add(e)
       return { ...f, severity: 'note' as const, accepted: e.reason }
     })
   }
-  let verdict = verdictOf(findings)
-  const accepted = entries.find((e) => e.status === 'differs' && used.has(e))
-  let expected: CandidateResult['expected'] = verdict === 'pass' && accepted ? pickEntry(accepted) : undefined
+  return out
+}
 
+/**
+ * Applies a target's own expectations to its spec findings. Records which entries did something, so unused ones can be
+ * reported. A differs entry accepts drift here, and accepts anything in the comparison.
+ */
+export function applyExpectations(result: TargetResult, entries: Expectation[], used: Set<Expectation>): TargetResult {
+  const findings = accept(result.findings, entries, used, false)
+  let verdict = verdictOf(findings)
+  let expected: TargetResult['expected']
   const known = entries.find((e) => e.status === 'fail')
   if (known) {
     if (verdict === 'pass') {
@@ -141,20 +156,28 @@ export function applyExpectations(result: CandidateResult, entries: Expectation[
     }
     // A failure the entry's match does not cover is a new failure, so the verdict stands.
   }
-  return { ...result, findings, verdict, expected }
+  const comparison = result.comparison && compared(result.comparison, entries, used)
+  const accepted = entries.find((e) => e.status === 'differs' && used.has(e))
+  if (verdict === 'pass' && !expected && accepted && comparison?.verdict !== 'differs') expected = pickEntry(accepted)
+  return { ...result, findings, verdict, expected, ...(comparison ? { comparison } : {}) }
+}
+
+function compared(c: Comparison, entries: Expectation[], used: Set<Expectation>): Comparison {
+  const findings = accept(c.findings, entries, used, true)
+  return { ...c, findings, verdict: findings.some((f) => f.severity !== 'note') ? 'differs' : 'same' }
 }
 
 const pickEntry = (e: Expectation) => ({ status: e.status, reason: e.reason, bug: e.bug })
 
 export async function run(
   scenarios: Scenario[],
-  reference: Target,
-  candidates: Target[],
-  opts: { concurrency?: number; partner?: Target; onResult?: (r: ScenarioResult) => void } = {},
+  targets: Target[],
+  opts: { concurrency?: number; partner?: Target; compareWith?: Target; onResult?: (r: ScenarioResult) => void } = {},
 ): Promise<{ results: ScenarioResult[]; used: Set<Expectation> }> {
   const used = new Set<Expectation>()
   const runId = Math.random().toString(36).slice(2, 6)
   const results: ScenarioResult[] = new Array(scenarios.length)
+  const base = opts.compareWith
   let next = 0
 
   async function worker() {
@@ -162,33 +185,30 @@ export async function run(
       const i = next++
       const scenario = scenarios[i]!
       const tag = `${runId}${i.toString(36)}`
-      const missing = (scenario.needs ?? []).filter((need) => (need === 'partner' ? !opts.partner : [reference, ...candidates].some((t) => !{ admin: t.adminPassword, plc: t.plc, mail: t.mail, oauth: t.signIn }[need])))
+      const missing = (scenario.needs ?? []).filter((need) => (need === 'partner' ? !opts.partner : targets.some((t) => !{ admin: t.adminPassword, plc: t.plc, mail: t.mail, oauth: t.signIn }[need])))
       if (missing.length) {
-        const empty: TargetRun = { target: reference.name, outcome: 'passed', calls: [], ms: 0 }
-        results[i] = { id: scenario.id, suite: scenario.suite, title: scenario.title, kind: scenario.kind, broken: false, reference: empty, candidates: [], skipped: `Needs ${missing.join(', ')} on every target.` }
+        results[i] = { id: scenario.id, suite: scenario.suite, title: scenario.title, kind: scenario.kind, targets: [], skipped: `Needs ${missing.join(', ')} on every target.` }
         opts.onResult?.(results[i]!)
         continue
       }
-      const entries = candidates.map((c) => entriesFor(c.expectationSet, scenario.id))
+      const entries = targets.map((t) => entriesFor(t.expectationSet, scenario.id))
       const skips = entries.map((list) => list.find((e) => e.status === 'skip'))
       skips.forEach((s) => s && used.add(s))
-      const running = candidates.filter((_, n) => !skips[n])
-      const [ref, ...ran] = await Promise.all([reference, ...running].map((t) => runOne(scenario, t, tag, opts.partner)))
-      const cands: CandidateResult[] = candidates.map((c, n) => {
-        const skip = skips[n]
-        if (skip) return { target: c.name, outcome: 'passed', calls: [], ms: 0, verdict: 'skip', findings: [], expected: pickEntry(skip) }
-        const judged = judge(ref!, ran[running.indexOf(c)]!, scenario.quirk)
-        return applyExpectations(judged, entries[n]!, used)
-      })
+      const running = targets.filter((_, n) => !skips[n])
+      const runs = await Promise.all(running.map((t) => runOne(scenario, t, tag, opts.partner)))
+      const baseRun = base ? runs[running.indexOf(base)] : undefined
       results[i] = {
         id: scenario.id,
         suite: scenario.suite,
         title: scenario.title,
         kind: scenario.kind,
-        broken: ref!.outcome !== 'passed' && !scenario.quirk,
-        quirk: scenario.quirk ? { text: scenario.quirk, seen: ref!.outcome !== 'passed' } : undefined,
-        reference: ref!,
-        candidates: cands,
+        targets: targets.map((t, n): TargetResult => {
+          const skip = skips[n]
+          if (skip) return { target: t.name, outcome: 'passed', calls: [], ms: 0, verdict: 'skip', findings: [], expected: pickEntry(skip) }
+          const ran = runs[running.indexOf(t)]!
+          const comparison: Comparison | undefined = baseRun && t !== base ? { with: base!.name, verdict: 'same', findings: compare(baseRun.calls, ran.calls) } : undefined
+          return applyExpectations({ ...ran, verdict: 'pass', findings: specFindings(ran), ...(comparison ? { comparison } : {}) }, entries[n]!, used)
+        }),
       }
       opts.onResult?.(results[i]!)
     }
@@ -196,4 +216,11 @@ export async function run(
 
   await Promise.all(Array.from({ length: opts.concurrency ?? 4 }, worker))
   return { results, used }
+}
+
+/** Whether a run fails: a spec failure or a known failure that passes, and with failOnDifferences, a difference. */
+export function failed(results: ScenarioResult[], judged: string[], failOnDifferences = false): boolean {
+  return results.some((r) =>
+    r.targets.some((t) => judged.includes(t.target) && (t.verdict === 'fail' || t.verdict === 'xpass' || (failOnDifferences && t.comparison?.verdict === 'differs'))),
+  )
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { Finding } from './compare.ts'
 import { baseline, parseExpectations, scenarioMatches } from './expectations.ts'
-import { applyExpectations, type CandidateResult } from './runner.ts'
+import { applyExpectations, type TargetResult } from './runner.ts'
 
 const parse = (yaml: string) => parseExpectations(yaml, '.ditto.yml')
 
@@ -21,23 +21,39 @@ test('patterns match ids exactly or by a trailing *', () => {
 })
 
 const finding = (f: Partial<Finding>): Finding => ({ severity: 'fail', step: 0, label: 'x', detail: 'd', ...f })
-const result = (verdict: CandidateResult['verdict'], findings: Finding[]): CandidateResult => ({ target: 'c', outcome: 'passed', calls: [], ms: 0, verdict, findings })
+const result = (verdict: TargetResult['verdict'], findings: Finding[], differences?: Finding[]): TargetResult => ({
+  target: 'c',
+  outcome: 'passed',
+  calls: [],
+  ms: 0,
+  verdict,
+  findings,
+  ...(differences ? { comparison: { with: 'bluesky', verdict: 'differs' as const, findings: differences } } : {}),
+})
 const one = (yaml: string) => parse(yaml).expectations
 
-test('differs forgives only the findings it matches', () => {
+test('differs forgives only the differences it matches', () => {
   const entries = one('expectations:\n  - scenario: s\n    status: differs\n    reason: on purpose\n    match: { detail: "Error Unauthorized*" }')
   const used = new Set<any>()
-  const r = applyExpectations(result('fail', [finding({ detail: 'Error Unauthorized, reference AuthMissing.' }), finding({ severity: 'drift', detail: 'Missing field x' })]), entries, used)
-  expect(r.verdict).toBe('drift')
-  expect(r.findings[0]).toMatchObject({ severity: 'note', accepted: 'on purpose' })
+  const r = applyExpectations(result('pass', [], [finding({ detail: 'Error Unauthorized, reference AuthMissing.' }), finding({ severity: 'drift', detail: 'Missing field x' })]), entries, used)
+  expect(r.verdict).toBe('pass')
+  expect(r.comparison?.verdict).toBe('differs')
+  expect(r.comparison?.findings[0]).toMatchObject({ severity: 'note', accepted: 'on purpose' })
   expect(used.size).toBe(1)
 })
 
-test('a list of matches forgives any finding that matches one of them', () => {
+test('a list of matches forgives spec drift and differences that match one of them', () => {
   const entries = one('expectations:\n  - scenario: s\n    status: differs\n    reason: on purpose\n    match:\n      - detail: "Error Unauthorized*"\n      - detail: "Lexicon: Unauthorized*"')
-  const r = applyExpectations(result('fail', [finding({ detail: 'Error Unauthorized, reference AuthMissing.' }), finding({ severity: 'drift', detail: 'Lexicon: Unauthorized is not declared' })]), entries, new Set())
+  const r = applyExpectations(result('drift', [finding({ severity: 'drift', detail: 'Lexicon: Unauthorized is not declared' })], [finding({ detail: 'Error Unauthorized, reference AuthMissing.' })]), entries, new Set())
   expect(r.verdict).toBe('pass')
+  expect(r.comparison?.verdict).toBe('same')
   expect(r.expected).toMatchObject({ status: 'differs' })
+})
+
+test('differs never forgives a spec failure', () => {
+  const entries = one('expectations:\n  - scenario: s\n    status: differs\n    reason: on purpose')
+  const r = applyExpectations(result('fail', [finding({ label: 'expectation', detail: 'expected 401, got 400' })]), entries, new Set())
+  expect(r.verdict).toBe('fail')
 })
 
 test('baseline round-trips a list of matches', () => {

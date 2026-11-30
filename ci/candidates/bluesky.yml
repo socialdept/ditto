@@ -1,0 +1,47 @@
+# The Bluesky PDS (github.com/bluesky-social/pds) as the candidate, the same image the network's partner runs. ditto
+# applies its known results from ci/bluesky.ditto.yml and signs in through its own OAuth pages.
+
+services:
+  candidate:
+    image: ${DITTO_CANDIDATE_IMAGE:-ghcr.io/bluesky-social/pds:0.4.5044@sha256:26ac2c219014bed23e68db7fd37df10766bf6733cb2269e457f9a57d2d5b1fbc}
+    init: true
+    hostname: candidate.ditto.test
+    networks: { default: { aliases: [candidate.ditto.test] } }
+    labels:
+      ditto.name: bluesky
+      ditto.handle-domain: candidate.ditto.test
+      ditto.implementation: bluesky
+    tmpfs: [/data]
+    environment:
+      LOG_LEVEL: warn
+      PDS_PORT: '3000'
+      PDS_HOSTNAME: candidate.ditto.test
+      PDS_SERVICE_DID: did:web:candidate.ditto.test
+      PDS_SERVICE_HANDLE_DOMAINS: .candidate.ditto.test
+      PDS_DID_PLC_URL: http://plc:2582
+      PDS_DATA_DIRECTORY: /data
+      PDS_BLOBSTORE_DISK_LOCATION: /data/blobs
+      PDS_DEV_MODE: 'true'
+      PDS_DISABLE_SSRF_PROTECTION: 'true'
+      PDS_RATE_LIMITS_ENABLED: 'false'
+      PDS_INVITE_REQUIRED: 'false'
+      PDS_ADMIN_PASSWORD: ${DITTO_ADMIN_PASSWORD:?}
+      PDS_JWT_SECRET: ${DITTO_CANDIDATE_SECRET:?}
+      PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX: ${DITTO_REF_ROTATION_KEY:?}
+      PDS_EMAIL_SMTP_URL: smtp://mailpit:1025
+      PDS_MODERATION_EMAIL_SMTP_URL: smtp://mailpit:1025
+      PDS_EMAIL_FROM_ADDRESS: candidate@ditto.test
+      PDS_MODERATION_EMAIL_ADDRESS: moderation@ditto.test
+      # Named, never called: the PDS stores preferences itself but refuses them without an AppView.
+      PDS_BSKY_APP_VIEW_URL: https://appview.ditto.test
+      PDS_BSKY_APP_VIEW_DID: did:web:appview.ditto.test
+    depends_on:
+      plc: { condition: service_started }
+      mailpit: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:3000/xrpc/_health]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+      start_interval: 2s

@@ -1,0 +1,15 @@
+# Known results for the Bluesky PDS, read by ditto for any target whose implementation is bluesky and that names no
+# .ditto.yml of its own. Kept with ditto because the Bluesky PDS does not carry one.
+# status: fail (known failure), differs (deliberate difference), skip (not run).
+# A fail entry whose scenario passes again fails the run until the entry is removed.
+
+expectations:
+  - scenario: repo.records.create-record-refuses-an-rkey-that-is-taken
+    status: fail
+    reason: "A taken rkey answers 500 InternalServerError, where the scenario expects 400."
+  - scenario: migration.account.import-repo-refuses-another-account-s-repo
+    status: fail
+    reason: "importRepo accepts a CAR whose commit belongs to another account and is signed by another key."
+  - scenario: server.lifecycle.create-app-password-refuses-a-name-already-in-use
+    status: fail
+    reason: "A duplicate app password name answers 500, from the unique constraint in its database, where the scenario expects 400."
