@@ -8,7 +8,7 @@ This starts a network of its own: the candidate, a Bluesky PDS as the [partner](
 
 ## The candidate
 
-The candidate is a built-in name (`cocoon`) or the path of a compose file that adds one service named `candidate`, listening on `:3000`. [`ci/candidates/cocoon.yml`](../../ci/candidates/cocoon.yml) is the example to copy. Labels on the service say the rest:
+The candidate is a built-in name (`cocoon` or `bluesky`) or the path of a compose file that adds one service named `candidate`, listening on `:3000`. [`ci/candidates/cocoon.yml`](../../ci/candidates/cocoon.yml) is the example to copy. Labels on the service say the rest:
 
 | Label | Meaning |
 | --- | --- |
@@ -16,6 +16,7 @@ The candidate is a built-in name (`cocoon`) or the path of a compose file that a
 | `ditto.name` | The candidate's name in the report. Default: the file's name. |
 | `ditto.public-host` | The host the candidate names itself by. Default `candidate.ditto.test`. |
 | `ditto.expectations` | Where the image keeps its `.ditto.yml`. Default `/.ditto.yml`. |
+| `ditto.implementation` | `bluesky` gives the candidate ditto's known results and sign-in steps for the Bluesky PDS. Optional. |
 
 The candidate gets the admin password from `DITTO_ADMIN_PASSWORD`, the PLC directory at `http://plc:2582` and SMTP at `mailpit:1025`. Everything speaks plain HTTP by container name.
 

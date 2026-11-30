@@ -6,7 +6,7 @@ import { Secp256k1Keypair } from '@atproto/crypto'
 import { existsSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { docker, fromContainer } from './docker.ts'
-import type { Target, TargetsFile } from './targets.ts'
+import { IMPLEMENTATIONS, type Implementation, type Target, type TargetsFile } from './targets.ts'
 
 const root = join(import.meta.dir, '..')
 const BASE = join(root, 'ci/compose.yml')
@@ -78,13 +78,23 @@ export async function targets(net: Network): Promise<TargetsFile> {
   const handleDomain = labels['ditto.handle-domain']
   if (!handleDomain) throw new Error(`${net.file} gives the candidate no ditto.handle-domain label.`)
   const name = labels['ditto.name'] || basename(net.file).replace(/\.ya?ml$/, '')
+  const implementation = labels['ditto.implementation'] as Implementation | undefined
+  if (implementation && !IMPLEMENTATIONS.includes(implementation)) throw new Error(`${net.file} gives the candidate ditto.implementation "${implementation}". Use ${IMPLEMENTATIONS.join(', ')}.`)
   const common = { adminPassword: net.env.DITTO_ADMIN_PASSWORD, plc: 'http://plc:2582', mail: 'http://mailpit:8025', mailKind: 'mailpit' as const }
   const bluesky = (name: string, service: string): Target => ({ name, implementation: 'bluesky', url: `http://${service}:3000`, handleDomain: `${service}.ditto.test`, publicHost: `${service}.ditto.test`, ...common })
   return {
     ...(net.compare ? { compare: 'bluesky' } : {}),
     partner: 'partner',
     targets: [
-      { name, url: 'http://candidate:3000', handleDomain, publicHost: labels['ditto.public-host'] || 'candidate.ditto.test', ...common, expectationSet: await fromContainer(net.project, 'candidate') },
+      {
+        name,
+        url: 'http://candidate:3000',
+        handleDomain,
+        publicHost: labels['ditto.public-host'] || 'candidate.ditto.test',
+        ...common,
+        ...(implementation ? { implementation } : {}),
+        expectationSet: await fromContainer(net.project, 'candidate'),
+      },
       ...(net.compare ? [bluesky('bluesky', 'ref')] : []),
       bluesky('partner', 'partner'),
     ],
