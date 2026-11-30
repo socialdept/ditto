@@ -1,5 +1,6 @@
 {
   "name": "ditto",
+  "version": "0.1.0",
   "description": "Runs the same scenarios against the reference PDS and another PDS, and reports where they differ",
   "type": "module",
   "private": true,
