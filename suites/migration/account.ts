@@ -17,6 +17,7 @@
 
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { happy, sad, suite, type Context, type Session } from '../../src/scenario.ts'
+import { framesFor } from '../../src/firehose.ts'
 import { verifyRepo } from '../../src/verify.ts'
 
 const needs = { needs: ['plc' as const, 'mail' as const, 'partner' as const] }
@@ -245,6 +246,67 @@ export default suite('migration.account', [
       const second = t.ok(await t.query('com.atproto.repo.listMissingBlobs', { label: 'listMissingBlobs page 2', auth: newAuth, query: { limit: 1, cursor: first.body.cursor } }))
       const cids = new Set([...first.body.blobs, ...(second.body.blobs ?? [])].map((b: { cid: string }) => b.cid))
       t.check(cids.size === 2, `The two pages list ${cids.size} different blobs, the repo has 2.`)
+    },
+    needs,
+  ),
+
+  sad(
+    'a moving account cannot write before it is activated',
+    async (t) => {
+      // The records come over through importRepo, which stays open. A write made on the new PDS before the move is
+      // finished would put the two repos out of step, so the reference refuses it.
+      const old = await seeded(t.partner, 'early')
+      const { auth } = await create(t.partner, t, old, 'early')
+      t.fails(await t.procedure('com.atproto.repo.createRecord', { label: 'write before activating', auth, body: { repo: old.did, collection: NOTE, rkey: 'early', record: { $type: NOTE, body: 'early' } } }), 401, 'AccountDeactivated')
+      const repo = t.partner.ok(await t.partner.query('com.atproto.sync.getRepo', { query: { did: old.did } }))
+      t.ok(await t.procedure('com.atproto.repo.importRepo', { label: 'importRepo after the refused write', auth, bytes: { data: repo.bytes!, type: CAR } }))
+    },
+    needs,
+  ),
+
+  sad(
+    'the PDS an account moved out of refuses its writes',
+    async (t) => {
+      const { old } = await migrate(t, t.partner, 'left')
+      t.fails(await t.procedure('com.atproto.repo.createRecord', { label: 'write on the old PDS', auth: { bearer: old.accessJwt }, body: { repo: old.did, collection: NOTE, rkey: 'late', record: { $type: NOTE, body: 'late' } } }), 401, 'AccountDeactivated')
+    },
+    needs,
+  ),
+
+  happy(
+    'the firehose shows a moved-in account only once it is activated',
+    async (t) => {
+      const sub = await t.subscribe()
+      const { old } = await migrate(t.partner, t, 'fhmove')
+      await sub.waitFor((fs) => framesFor(fs, [old.did]).some((f) => f.t === '#commit'))
+      const mine = framesFor(sub.frames, [old.did])
+      await t.recordFrames('event', mine)
+      const active = mine.findIndex((f) => f.t === '#account' && f.body.active === true)
+      t.check(active >= 0, 'No #account event says the account is active after activateAccount.')
+      const early = mine.slice(0, Math.max(active, 0)).filter((f) => f.t === '#commit' || f.t === '#sync')
+      t.check(early.length === 0, `The firehose sent ${early.map((f) => f.t).join(', ')} for the account before it was activated.`)
+      t.check(mine.some((f) => f.t === '#commit'), 'The write after the move sent no #commit.')
+    },
+    needs,
+  ),
+
+  happy(
+    'deleting the account left on the old PDS leaves the moved account alone',
+    async (t) => {
+      // MOOver suggests deleting the old account once the move is done. The DID now belongs to the new PDS, so the old
+      // one must not touch the PLC directory when it deletes its copy.
+      const { old, moved } = await migrate(t, t.partner, 'cleanup')
+      const before = await t.plcData(old.did)
+      const auth = { bearer: old.accessJwt }
+      const mark = await t.mailMark(old.email)
+      t.ok(await t.procedure('com.atproto.server.requestAccountDelete', { label: 'requestAccountDelete on the old PDS', auth }))
+      const token = await t.mailCode(old.email, mark, /delet/i)
+      t.ok(await t.procedure('com.atproto.server.deleteAccount', { label: 'deleteAccount on the old PDS', body: { did: old.did, password: old.password, token } }))
+      const after = await t.plcData(old.did)
+      t.check(JSON.stringify(after) === JSON.stringify(before), 'Deleting the old account changed the DID in the PLC directory.')
+      const status = t.partner.ok(await t.partner.query('com.atproto.sync.getRepoStatus', { label: 'getRepoStatus on the new PDS', query: { did: old.did } }))
+      t.partner.check(status.body.active === true, `The new PDS has the repo active ${status.body.active} after the old account was deleted.`)
+      t.partner.ok(await note(t.partner, moved, 'm4', false))
     },
     needs,
   ),
