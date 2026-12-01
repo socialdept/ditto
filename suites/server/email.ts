@@ -52,6 +52,8 @@ export default suite('server.email', [
       t.ok(await t.procedure('com.atproto.server.resetPassword', { body: { token, password } }))
       t.fails(await t.procedure('com.atproto.server.createSession', { label: 'createSession with the old password', body: { identifier: s.handle, password: s.password } }), 401)
       t.ok(await t.procedure('com.atproto.server.createSession', { label: 'createSession with the new password', body: { identifier: s.handle, password } }))
+      const res = await t.procedure('com.atproto.server.refreshSession', { label: 'refreshSession with the old refresh token', auth: { bearer: s.refreshJwt } })
+      t.check(res.status === 400 || res.status === 401, `The old refresh token still works, refreshSession answered ${res.status}.`)
     },
     mail,
   ),

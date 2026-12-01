@@ -34,6 +34,14 @@ export default suite('server.sessions', [
     t.fails(await t.procedure(createSession, { body: { identifier: t.handle('nobody'), password: 'whatever-password' } }), 401, 'AuthenticationRequired')
   }),
 
+  sad('createSession answers a wrong password and an unknown identifier alike', async (t) => {
+    const s = await t.createAccount('alike')
+    const wrong = await t.procedure(createSession, { label: 'createSession with a wrong password', body: { identifier: s.handle, password: 'not-the-password' } })
+    const unknown = await t.procedure(createSession, { label: 'createSession with an unknown identifier', body: { identifier: t.handle('nobody'), password: 'not-the-password' } })
+    t.check(wrong.status >= 400 && wrong.status < 500, `A wrong password answered ${wrong.status}.`)
+    t.check(wrong.status === unknown.status && wrong.error === unknown.error, `A wrong password answers ${wrong.status} ${wrong.error}, an unknown identifier ${unknown.status} ${unknown.error}.`)
+  }),
+
   sad('createSession refuses a body without a password', async (t) => {
     t.fails(await t.procedure(createSession, { body: { identifier: t.handle('nopw') } }), 400, 'InvalidRequest')
   }),
