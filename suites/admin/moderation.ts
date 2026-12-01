@@ -115,6 +115,62 @@ export default suite('admin.moderation', [
     admin,
   ),
 
+  happy(
+    'a blob takedown refuses the same bytes on upload and leaves the blob in listBlobs',
+    async (t) => {
+      const s = await t.createAccount('blobup')
+      const auth = { bearer: s.accessJwt }
+      const up = t.ok(await t.procedure('com.atproto.repo.uploadBlob', { setup: true, auth, bytes: { data: PNG, type: 'image/png' } }))
+      t.ok(await t.procedure('com.atproto.repo.putRecord', { setup: true, auth, body: { repo: s.did, collection: 'app.bsky.actor.profile', rkey: 'self', record: { $type: 'app.bsky.actor.profile', avatar: up.body.blob } } }))
+      const cid = up.body.blob.ref.$link
+      t.ok(await t.procedure('com.atproto.admin.updateSubjectStatus', { auth: t.admin(), body: { subject: { $type: 'com.atproto.admin.defs#repoBlobRef', did: s.did, cid }, takedown: takedown(true) } }))
+      t.fails(await t.procedure('com.atproto.repo.uploadBlob', { label: 'uploadBlob of the same bytes', auth, bytes: { data: PNG, type: 'image/png' } }), 400)
+      const list = t.ok(await t.query('com.atproto.sync.listBlobs', { query: { did: s.did } }))
+      t.check((list.body.cids ?? []).includes(cid), 'listBlobs leaves the taken-down blob out.')
+    },
+    admin,
+  ),
+
+  happy(
+    'lifting a blob takedown serves the blob again',
+    async (t) => {
+      const s = await t.createAccount('bloblift')
+      const auth = { bearer: s.accessJwt }
+      const up = t.ok(await t.procedure('com.atproto.repo.uploadBlob', { setup: true, auth, bytes: { data: PNG, type: 'image/png' } }))
+      t.ok(await t.procedure('com.atproto.repo.putRecord', { setup: true, auth, body: { repo: s.did, collection: 'app.bsky.actor.profile', rkey: 'self', record: { $type: 'app.bsky.actor.profile', avatar: up.body.blob } } }))
+      const cid = up.body.blob.ref.$link
+      const subject = { $type: 'com.atproto.admin.defs#repoBlobRef', did: s.did, cid }
+      t.ok(await t.procedure('com.atproto.admin.updateSubjectStatus', { label: 'take down', auth: t.admin(), body: { subject, takedown: takedown(true) } }))
+      t.ok(await t.procedure('com.atproto.admin.updateSubjectStatus', { label: 'lift the takedown', auth: t.admin(), body: { subject, takedown: takedown(false) } }))
+      const status = t.ok(await t.query('com.atproto.admin.getSubjectStatus', { auth: t.admin(), query: { did: s.did, blob: cid } }))
+      t.check(status.body.takedown?.applied === false, 'getSubjectStatus still shows the takedown.')
+      t.ok(await t.query('com.atproto.sync.getBlob', { label: 'getBlob after lifting', query: { did: s.did, cid } }))
+    },
+    admin,
+  ),
+
+  sad(
+    'a record cannot use a taken-down blob',
+    async (t) => {
+      const s = await t.createAccount('blobuse')
+      const auth = { bearer: s.accessJwt }
+      const up = t.ok(await t.procedure('com.atproto.repo.uploadBlob', { setup: true, auth, bytes: { data: PNG, type: 'image/png' } }))
+      const cid = up.body.blob.ref.$link
+      t.ok(await t.procedure('com.atproto.admin.updateSubjectStatus', { setup: true, auth: t.admin(), body: { subject: { $type: 'com.atproto.admin.defs#repoBlobRef', did: s.did, cid }, takedown: takedown(true) } }))
+      t.fails(await t.procedure('com.atproto.repo.putRecord', { auth, body: { repo: s.did, collection: 'app.bsky.actor.profile', rkey: 'self', record: { $type: 'app.bsky.actor.profile', avatar: up.body.blob } } }), 400, 'BlobNotFound')
+    },
+    admin,
+  ),
+
+  sad(
+    'getSubjectStatus of a blob the account does not hold answers NotFound',
+    async (t) => {
+      const s = await t.createAccount('blobnone')
+      t.fails(await t.query('com.atproto.admin.getSubjectStatus', { auth: t.admin(), query: { did: s.did, blob: 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy' } }), 400, 'NotFound')
+    },
+    admin,
+  ),
+
   sad('updateSubjectStatus refuses a call without auth', async (t) => {
     const s = await t.createAccount('noauthmod')
     t.fails(await t.procedure('com.atproto.admin.updateSubjectStatus', { body: { subject: repoRef(s.did), takedown: takedown(true) } }), 401)
