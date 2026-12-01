@@ -51,6 +51,54 @@ export default suite('admin.moderation', [
   ),
 
   happy(
+    'a record takedown leaves the record out of listRecords but not out of sync',
+    async (t) => {
+      const s = await t.createAccount('reclist')
+      const auth = { bearer: s.accessJwt }
+      const hidden = t.ok(await t.procedure('com.atproto.repo.createRecord', { setup: true, auth, body: { repo: s.did, collection: NOTE, rkey: 'hidden', record: { $type: NOTE, body: 'hidden' } } }))
+      t.ok(await t.procedure('com.atproto.repo.createRecord', { setup: true, auth, body: { repo: s.did, collection: NOTE, rkey: 'shown', record: { $type: NOTE, body: 'shown' } } }))
+      const subject = { $type: 'com.atproto.repo.strongRef', uri: hidden.body.uri, cid: hidden.body.cid }
+      t.ok(await t.procedure('com.atproto.admin.updateSubjectStatus', { auth: t.admin(), body: { subject, takedown: takedown(true) } }))
+      const list = t.ok(await t.query('com.atproto.repo.listRecords', { query: { repo: s.did, collection: NOTE } }))
+      const uris = (list.body.records ?? []).map((r: { uri: string }) => r.uri)
+      t.check(uris.length === 1 && uris[0].endsWith('/shown'), `listRecords lists ${uris.join(', ') || 'nothing'}.`)
+      t.ok(await t.query('com.atproto.sync.getRecord', { label: 'sync getRecord while taken down', query: { did: s.did, collection: NOTE, rkey: 'hidden' } }))
+    },
+    admin,
+  ),
+
+  happy(
+    'lifting a record takedown serves the record again',
+    async (t) => {
+      const s = await t.createAccount('reclift')
+      const created = t.ok(await t.procedure('com.atproto.repo.createRecord', { setup: true, auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: NOTE, rkey: 'x', record: { $type: NOTE, body: 'x' } } }))
+      const subject = { $type: 'com.atproto.repo.strongRef', uri: created.body.uri, cid: created.body.cid }
+      t.ok(await t.procedure('com.atproto.admin.updateSubjectStatus', { label: 'take down', auth: t.admin(), body: { subject, takedown: takedown(true) } }))
+      t.ok(await t.procedure('com.atproto.admin.updateSubjectStatus', { label: 'lift the takedown', auth: t.admin(), body: { subject, takedown: takedown(false) } }))
+      const status = t.ok(await t.query('com.atproto.admin.getSubjectStatus', { auth: t.admin(), query: { uri: created.body.uri } }))
+      t.check(status.body.takedown?.applied === false, 'getSubjectStatus still shows the takedown.')
+      t.ok(await t.query('com.atproto.repo.getRecord', { label: 'getRecord after lifting', query: { repo: s.did, collection: NOTE, rkey: 'x' } }))
+    },
+    admin,
+  ),
+
+  happy(
+    'deleting a taken-down record clears its takedown',
+    async (t) => {
+      const s = await t.createAccount('recdel')
+      const auth = { bearer: s.accessJwt }
+      const body = { repo: s.did, collection: NOTE, rkey: 'x', record: { $type: NOTE, body: 'x' } }
+      const created = t.ok(await t.procedure('com.atproto.repo.createRecord', { setup: true, auth, body }))
+      const subject = { $type: 'com.atproto.repo.strongRef', uri: created.body.uri, cid: created.body.cid }
+      t.ok(await t.procedure('com.atproto.admin.updateSubjectStatus', { auth: t.admin(), body: { subject, takedown: takedown(true) } }))
+      t.ok(await t.procedure('com.atproto.repo.deleteRecord', { auth, body: { repo: s.did, collection: NOTE, rkey: 'x' } }))
+      t.ok(await t.procedure('com.atproto.repo.createRecord', { label: 'createRecord at the same path', auth, body: { ...body, record: { $type: NOTE, body: 'y' } } }))
+      t.ok(await t.query('com.atproto.repo.getRecord', { label: 'getRecord of the new record', query: { repo: s.did, collection: NOTE, rkey: 'x' } }))
+    },
+    admin,
+  ),
+
+  happy(
     'a blob takedown stops getBlob',
     async (t) => {
       const s = await t.createAccount('blobtake')
@@ -77,6 +125,15 @@ export default suite('admin.moderation', [
     const res = await t.procedure('com.atproto.admin.updateSubjectStatus', { auth: { bearer: s.accessJwt }, body: { subject: repoRef(s.did), takedown: takedown(true) } })
     t.check(res.status === 401 || res.status === 403, `Expected 401 or 403, got ${res.status}.`)
   }),
+
+  sad(
+    'getSubjectStatus of a record the PDS does not hold answers NotFound',
+    async (t) => {
+      const s = await t.createAccount('recnone')
+      t.fails(await t.query('com.atproto.admin.getSubjectStatus', { auth: t.admin(), query: { uri: `at://${s.did}/${NOTE}/missing` } }), 400, 'NotFound')
+    },
+    admin,
+  ),
 
   sad(
     'updateSubjectStatus refuses a subject of an unknown type',
