@@ -5,7 +5,7 @@
 ditto needs [Bun](https://bun.sh) and Docker. Clone a release of the repository and install the dependencies:
 
 ```sh
-git clone --branch v0.2.2 https://github.com/socialdept/ditto.git
+git clone --branch v0.2.3 https://github.com/socialdept/ditto.git
 cd ditto
 bun install
 ```
