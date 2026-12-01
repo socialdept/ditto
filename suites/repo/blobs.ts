@@ -51,8 +51,8 @@ export default suite('repo.blobs', [
   sad('uploadBlob refuses a blob over the upload limit', async (t) => {
     const server = t.ok(await t.query('com.atproto.server.describeServer'))
     const limit = server.body.blobUploadLimit
-    // A limit that is missing, or too big to send from a test, is not checked here.
-    if (typeof limit !== 'number' || limit > 32 * 1024 * 1024) return
+    if (typeof limit !== 'number') t.skip('describeServer reports no blobUploadLimit.')
+    if (limit > 32 * 1024 * 1024) t.skip(`The blobUploadLimit of ${Math.round(limit / 1024 / 1024)} MB is too large to send from a test.`)
     const s = await t.createAccount('toobig')
     // A PDS can answer before it reads the body and drop the connection, so this upload does not share one.
     const big = { data: new Uint8Array(limit + 1), type: 'application/octet-stream' }

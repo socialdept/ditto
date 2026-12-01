@@ -5,13 +5,13 @@
 import { compare, type Entry, type Finding } from './compare.ts'
 import { entriesFor, findingMatches, type Expectation } from './expectations.ts'
 import { Normalizer } from './normalize.ts'
-import { Context, ExpectationFailed, emailDomain, ownerSuffix, type Call, type Scenario } from './scenario.ts'
+import { Context, ExpectationFailed, ScenarioSkipped, emailDomain, ownerSuffix, type Call, type Scenario } from './scenario.ts'
 import type { Target } from './targets.ts'
 
 export type TargetRun = {
   target: string
-  /** passed: every check held. failed: a check did not. crashed: the scenario threw something else. */
-  outcome: 'passed' | 'failed' | 'crashed'
+  /** passed: every check held. failed: a check did not. crashed: the scenario threw something else. skipped: it called skip. */
+  outcome: 'passed' | 'failed' | 'crashed' | 'skipped'
   reason?: string
   calls: Entry[]
   ms: number
@@ -61,7 +61,7 @@ async function runOne(scenario: Scenario, target: Target, tag: string, partner?:
   try {
     await scenario.run(t)
   } catch (err) {
-    outcome = err instanceof ExpectationFailed ? 'failed' : 'crashed'
+    outcome = err instanceof ScenarioSkipped ? 'skipped' : err instanceof ExpectationFailed ? 'failed' : 'crashed'
     reason = err instanceof Error ? err.message : String(err)
   } finally {
     t.close()
@@ -168,6 +168,12 @@ function compared(c: Comparison, entries: Expectation[], used: Set<Expectation>)
   return { ...c, findings, verdict: findings.some((f) => f.severity !== 'note') ? 'differs' : 'same' }
 }
 
+/** The comparison with a base run, or a note that the base skipped the scenario and there is nothing to compare. */
+function compareRuns(baseRun: TargetRun, ran: TargetRun): Finding[] {
+  if (baseRun.outcome !== 'skipped') return compare(baseRun.calls, ran.calls)
+  return [{ severity: 'note', step: 0, label: 'comparison', detail: `${baseRun.target} skipped this scenario: ${baseRun.reason}` }]
+}
+
 const pickEntry = (e: Expectation) => ({ status: e.status, reason: e.reason, bug: e.bug })
 
 export async function run(
@@ -207,7 +213,8 @@ export async function run(
           const skip = skips[n]
           if (skip) return { target: t.name, outcome: 'passed', calls: [], ms: 0, verdict: 'skip', findings: [], expected: pickEntry(skip) }
           const ran = runs[running.indexOf(t)]!
-          const comparison: Comparison | undefined = baseRun && t !== base ? { with: base!.name, verdict: 'same', findings: compare(baseRun.calls, ran.calls) } : undefined
+          if (ran.outcome === 'skipped') return { ...ran, verdict: 'skip', findings: [] }
+          const comparison: Comparison | undefined = baseRun && t !== base ? { with: base!.name, verdict: 'same', findings: compareRuns(baseRun, ran) } : undefined
           return applyExpectations({ ...ran, verdict: 'pass', findings: specFindings(ran), ...(comparison ? { comparison } : {}) }, entries[n]!, used)
         }),
       }
