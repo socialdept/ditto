@@ -34,3 +34,28 @@ test('a difference fails the run only when asked to', () => {
   expect(failed(results, ['cocoon'])).toBe(false)
   expect(failed(results, ['cocoon'], true)).toBe(true)
 })
+
+test('a scenario that calls skip is skipped on that target with its reason, and compares as a note', async () => {
+  const { run: runAll } = await import('./runner.ts')
+  const { suite, happy } = await import('./scenario.ts')
+  const target = (name: string) => ({ name, url: `http://${name}.invalid:3000`, handleDomain: `${name}.test` })
+  const [bluesky, cocoon] = [target('bluesky'), target('cocoon')]
+  const skipOn = (name: string) =>
+    suite('a', [
+      happy('t', async (t) => {
+        if (t.target.name === name) t.skip('The limit is too large to test.')
+      }),
+    ]).scenarios
+
+  const candidateSkips = (await runAll(skipOn('cocoon'), [bluesky, cocoon], { compareWith: bluesky })).results[0]!
+  const [base, candidate] = candidateSkips.targets
+  expect([base!.verdict, candidate!.verdict]).toEqual(['pass', 'skip'])
+  expect(candidate!.reason).toBe('The limit is too large to test.')
+  expect(failed([candidateSkips], ['cocoon'])).toBe(false)
+
+  const baseSkips = (await runAll(skipOn('bluesky'), [bluesky, cocoon], { compareWith: bluesky })).results[0]!
+  const ran = baseSkips.targets[1]!
+  expect(ran.verdict).toBe('pass')
+  expect(ran.comparison?.verdict).toBe('same')
+  expect(ran.comparison?.findings.map((f) => [f.severity, f.detail])).toEqual([['note', 'bluesky skipped this scenario: The limit is too large to test.']])
+})

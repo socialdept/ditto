@@ -38,6 +38,7 @@ services:
       COCOON_BLOCKSTORE_VARIANT: sqlite
       COCOON_PLC_URL: http://plc:2582
       COCOON_REQUIRE_INVITE: 'false'
+      COCOON_BLOB_UPLOAD_LIMIT: '5242880'
       COCOON_ADMIN_PASSWORD: ${DITTO_ADMIN_PASSWORD:?}
       COCOON_SESSION_SECRET: ${DITTO_CANDIDATE_SECRET:?}
       # Go's SMTP client sends a password only over TLS or to localhost, so candidate-smtp listens on localhost and

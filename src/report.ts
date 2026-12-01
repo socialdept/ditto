@@ -27,7 +27,8 @@ export function details(results: ScenarioResult[], verbose: boolean): string {
   const out: string[] = []
   for (const r of results) {
     for (const t of r.targets) {
-      if (t.verdict === 'skip' && !verbose) continue
+      // A skip from .ditto.yml is already known, so only --verbose repeats it. One the scenario chose is always shown.
+      if (t.verdict === 'skip' && t.expected && !verbose) continue
       const head = () => out.push('', `${r.id}  ${dim(`on ${t.target}`)}`)
       if (t.verdict === 'xpass') {
         head()
@@ -43,6 +44,11 @@ export function details(results: ScenarioResult[], verbose: boolean): string {
       const quiet = t.verdict === 'xfail' && !verbose
       const findings = quiet ? [] : t.findings.filter((f) => verbose || f.severity !== 'note')
       const differences = (t.comparison?.findings ?? []).filter((f) => verbose || f.severity !== 'note')
+      if (t.verdict === 'skip' && !t.expected) {
+        head()
+        out.push(`  ${dim('skip')}  ${t.reason}`)
+        continue
+      }
       if (!findings.length && !differences.length && !(verbose && t.expected)) continue
       head()
       if (t.expected) out.push(`  ${dim(`expected ${t.expected.status}: ${t.expected.reason}${t.expected.bug ? ` (${t.expected.bug})` : ''}`)}`)

@@ -24,6 +24,7 @@ export default suite('server.sessions', [
 - `t.query` and `t.procedure` make a call and record it. They never throw on an error status.
 - `t.http(method, path, opts)` does the same for a call outside XRPC, such as an OAuth endpoint, recorded under its path. `form` sends a form body.
 - `t.ok`, `t.fails(res, status, error?)` and `t.check` state expectations. A failed one stops the scenario.
+- `t.skip(reason)` stops the scenario and reports it as skipped on that PDS, with the reason. Use it for something only the run can find out, such as a limit too large to test. When the PDS a run compares with skips, the other PDSes show a note in place of a comparison.
 - `t.handle`, `t.email` and `t.password` give names unique to the run that are the same on every target, so they line up in the diff.
 - `t.createAccount(name)` creates an account and returns its session.
 - `t.admin()` gives admin auth for `com.atproto.admin.*` calls. Mark such a scenario with `{ needs: ['admin'] }`.

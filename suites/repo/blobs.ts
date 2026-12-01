@@ -34,6 +34,31 @@ export default suite('repo.blobs', [
     t.check(res.body.cids.includes(up.body.blob.ref.$link), 'listBlobs does not list the avatar.')
   }),
 
+  happy('getBlob serves the type found in the bytes', async (t) => {
+    // The type comes from the bytes when they have one, so a PNG sent as octet-stream is still an image, and the
+    // headers keep a browser from rendering or running it.
+    const s = await t.createAccount('blobtype')
+    const auth = { bearer: s.accessJwt }
+    const up = t.ok(await t.procedure('com.atproto.repo.uploadBlob', { auth, bytes: { data: PNG, type: 'application/octet-stream' } }))
+    t.check(up.body.blob.mimeType === 'image/png', `uploadBlob answers the type ${up.body.blob.mimeType}.`)
+    t.ok(await t.procedure('com.atproto.repo.putRecord', { label: 'use the blob', setup: true, auth, body: { repo: s.did, collection: 'app.bsky.actor.profile', rkey: 'self', record: { $type: 'app.bsky.actor.profile', avatar: up.body.blob } } }))
+    const got = t.ok(await t.query('com.atproto.sync.getBlob', { query: { did: s.did, cid: up.body.blob.ref.$link } }))
+    t.check(got.contentType === 'image/png', `getBlob serves the type ${got.contentType}.`)
+    t.check(got.headers['x-content-type-options'] === 'nosniff', `getBlob sends X-Content-Type-Options ${got.headers['x-content-type-options']}.`)
+    t.check(/sandbox/.test(got.headers['content-security-policy'] ?? ''), `getBlob sends Content-Security-Policy ${got.headers['content-security-policy']}.`)
+  }),
+
+  sad('uploadBlob refuses a blob over the upload limit', async (t) => {
+    const server = t.ok(await t.query('com.atproto.server.describeServer'))
+    const limit = server.body.blobUploadLimit
+    if (typeof limit !== 'number') t.skip('describeServer reports no blobUploadLimit.')
+    if (limit > 32 * 1024 * 1024) t.skip(`The blobUploadLimit of ${Math.round(limit / 1024 / 1024)} MB is too large to send from a test.`)
+    const s = await t.createAccount('toobig')
+    // A PDS can answer before it reads the body and drop the connection, so this upload does not share one.
+    const big = { data: new Uint8Array(limit + 1), type: 'application/octet-stream' }
+    t.fails(await t.procedure('com.atproto.repo.uploadBlob', { auth: { bearer: s.accessJwt }, headers: { connection: 'close' }, bytes: big }), 413, 'PayloadTooLarge')
+  }),
+
   sad('uploadBlob refuses a call without a token', async (t) => {
     t.fails(await t.procedure('com.atproto.repo.uploadBlob', { bytes: { data: PNG, type: 'image/png' } }), 401)
   }),

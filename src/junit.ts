@@ -21,7 +21,7 @@ export function junit(results: ScenarioResult[], targets: string[], failOnDiffer
       const lines = [...(t?.findings ?? []).map((f) => `#${f.step + 1} ${f.label}  ${f.detail}`), ...differences].join('\n')
       if (r.skipped || !t || t.verdict === 'skip') {
         skipped++
-        return `${head}><skipped message="${esc(r.skipped ?? t?.expected?.reason ?? 'Skipped.')}"/></testcase>`
+        return `${head}><skipped message="${esc(r.skipped ?? t?.expected?.reason ?? t?.reason ?? 'Skipped.')}"/></testcase>`
       }
       if (t.verdict === 'fail' || t.verdict === 'xpass') {
         failures++

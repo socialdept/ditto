@@ -150,6 +150,25 @@ export default suite('migration.account', [
     await migrate(t, t.partner, 'moveout')
   }, needs),
 
+  sad(
+    'a second createAccount for the moving DID leaves the imported repo alone',
+    async (t) => {
+      // A rerun of a move calls createAccount again. Answering it by making a fresh repo would throw away what
+      // importRepo already brought over, so the PDS refuses it.
+      const from = t.partner
+      const old = await seeded(from, 'again')
+      const { auth, password, service } = await create(from, t, old, 'again')
+      const repo = from.ok(await from.query('com.atproto.sync.getRepo', { query: { did: old.did } }))
+      t.ok(await t.procedure('com.atproto.repo.importRepo', { auth, bytes: { data: repo.bytes!, type: CAR } }))
+      const before = t.ok(await t.query('com.atproto.server.checkAccountStatus', { label: 'checkAccountStatus after the import', auth }))
+      const token = from.ok(await from.query('com.atproto.server.getServiceAuth', { label: 'getServiceAuth for the second createAccount', auth: { bearer: old.accessJwt }, query: { aud: service, lxm: 'com.atproto.server.createAccount' } }))
+      t.fails(await t.procedure('com.atproto.server.createAccount', { label: 'createAccount again', auth: { bearer: token.body.token }, body: { did: old.did, handle: t.handle('again'), email: old.email, password } }), 400)
+      const after = t.ok(await t.query('com.atproto.server.checkAccountStatus', { label: 'checkAccountStatus after the second createAccount', auth }))
+      t.check(after.body.repoRev === before.body.repoRev && after.body.indexedRecords === before.body.indexedRecords, `The repo went from rev ${before.body.repoRev} with ${before.body.indexedRecords} records to rev ${after.body.repoRev} with ${after.body.indexedRecords}.`)
+    },
+    needs,
+  ),
+
   happy(
     'an interrupted move resumes and catches the repo up',
     async (t) => {

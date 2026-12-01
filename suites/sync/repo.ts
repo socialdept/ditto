@@ -52,6 +52,19 @@ export default suite('sync.repo', [
     t.check(b!.cids.length < a!.cids.length, `The CAR since the last commit has ${b!.cids.length} blocks, the full one ${a!.cids.length}.`)
   }),
 
+  happy('getRepo with since leaves out the commit it names', async (t) => {
+    const s = await withNotes(t, 'sinceonly', ['o1'])
+    const before = t.ok(await t.query('com.atproto.sync.getLatestCommit', { label: 'getLatestCommit before', query: { did: s.did } }))
+    t.ok(await t.procedure('com.atproto.repo.createRecord', { label: 'create o2', setup: true, auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: NOTE, rkey: 'o2', record: { $type: NOTE, body: 'o2' } } }))
+    const after = t.ok(await t.query('com.atproto.sync.getLatestCommit', { label: 'getLatestCommit after', query: { did: s.did } }))
+    const diff = await carBlocks(t.ok(await t.query('com.atproto.sync.getRepo', { label: 'getRepo since the earlier commit', query: { did: s.did, since: before.body.rev } })).bytes)
+    t.check(diff, 'The response is not a CAR.')
+    t.check(diff!.cids.includes(after.body.cid), 'The CAR since the earlier commit does not hold the latest commit.')
+    t.check(!diff!.cids.includes(before.body.cid), 'The CAR since the earlier commit holds that commit.')
+    const none = await carBlocks(t.ok(await t.query('com.atproto.sync.getRepo', { label: 'getRepo since the latest commit', query: { did: s.did, since: after.body.rev } })).bytes)
+    t.check(none && none.cids.length === 0, `The CAR since the latest commit has ${none?.cids.length} blocks.`)
+  }),
+
   sad('getRepo of an unknown DID is RepoNotFound', async (t) => {
     t.fails(await t.query('com.atproto.sync.getRepo', { query: { did: UNKNOWN_DID } }), 400, 'RepoNotFound')
   }),
@@ -135,6 +148,18 @@ export default suite('sync.repo', [
 
   sad('getRepoStatus of an unknown DID is RepoNotFound', async (t) => {
     t.fails(await t.query('com.atproto.sync.getRepoStatus', { query: { did: UNKNOWN_DID } }), 400, 'RepoNotFound')
+  }),
+
+  happy('listRepos keeps to the limit and pages on with its cursor', async (t) => {
+    // Two accounts, so there is always a second page at a limit of 1.
+    await t.createAccount('limita')
+    await t.createAccount('limitb')
+    const first = t.ok(await t.query('com.atproto.sync.listRepos', { label: 'listRepos with a limit of 1', ignore: ['repos', 'cursor'], query: { limit: 1 } }))
+    t.check(first.body.repos.length === 1, `listRepos with a limit of 1 returned ${first.body.repos.length} repos.`)
+    t.check(first.body.cursor, 'listRepos gives no cursor while more repos are left.')
+    const second = t.ok(await t.query('com.atproto.sync.listRepos', { label: 'listRepos next page', ignore: ['repos', 'cursor'], query: { limit: 1, cursor: first.body.cursor } }))
+    t.check(second.body.repos.length === 1, `The second page returned ${second.body.repos.length} repos.`)
+    t.check(second.body.repos[0].did !== first.body.repos[0].did, 'The second page repeats the first.')
   }),
 
   happy('listRepos pages through every repo', async (t) => {

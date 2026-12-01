@@ -50,6 +50,9 @@ export const slug = (title: string) =>
 
 export class ExpectationFailed extends Error {}
 
+/** Thrown by `skip`: the scenario cannot run on this target, for the reason given. */
+export class ScenarioSkipped extends Error {}
+
 export type Session = { did: string; handle: string; email: string; password: string; accessJwt: string; refreshJwt: string }
 
 export type Call = Response & { label: string; ignore?: string[]; setup?: boolean; lexicon?: LexiconProblem }
@@ -254,6 +257,14 @@ export class Context {
 
   check(condition: unknown, message: string) {
     if (!condition) throw new ExpectationFailed(message)
+  }
+
+  /**
+   * Stops the scenario and reports it as skipped on this target, for something only the run can find out, such as a
+   * limit too large to test. The reason is shown in the report.
+   */
+  skip(reason: string): never {
+    throw new ScenarioSkipped(reason)
   }
 
   // Shared steps

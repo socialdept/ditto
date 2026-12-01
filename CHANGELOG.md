@@ -2,6 +2,15 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.5
+
+### Added
+- **`t.skip(reason)`.** A scenario can stop and report itself as skipped on one PDS, with the reason shown in the report and in JUnit. When the PDS a run compares with skips, the others show a note in place of a comparison.
+- **listRepos limit scenario.** At a limit of 1, listRepos answers one repo and a cursor, and the next page answers a different repo. The paging scenario asked for 100 at a time, so a PDS that ignored the limit and gave no cursor passed it.
+- **getRepo since scenario.** The CAR since a commit holds the latest commit and leaves out the commit it names, and the CAR since the latest commit holds no blocks.
+- **Blob scenarios.** A PNG uploaded as `application/octet-stream` is answered and served as `image/png`, with `X-Content-Type-Options: nosniff` and a sandboxed `Content-Security-Policy`. uploadBlob refuses a blob one byte over the `blobUploadLimit` from describeServer with 413 `PayloadTooLarge`. A limit over 32 MB, or none, skips the scenario. ditto's Cocoon candidate sets `COCOON_BLOB_UPLOAD_LIMIT` to 5 MB, the limit of the reference container.
+- **Migration scenario.** A second createAccount for the moving DID, once importRepo has run, is refused and leaves the imported repo as it was.
+
 ## Version 0.2.4
 
 ### Added
