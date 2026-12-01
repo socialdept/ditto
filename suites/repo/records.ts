@@ -47,6 +47,20 @@ export default suite('repo.records', [
     t.check(res.body.validationStatus === undefined, `validationStatus is ${res.body.validationStatus}.`)
   }),
 
+  happy('createRecord accepts every character a record key allows', async (t) => {
+    const s = await t.createAccount('rkeychars')
+    const auth = { bearer: s.accessJwt }
+    for (const [label, rkey] of [
+      ['punctuation', 'a-b_c.d:e~f'],
+      ['letters and digits', 'AZaz09'],
+      ['three dots', '...'],
+      ['512 characters', 'k'.repeat(512)],
+    ] as const) {
+      const res = t.ok(await t.procedure('com.atproto.repo.createRecord', { label: `rkey with ${label}`, auth, body: { repo: s.did, collection: NOTE, rkey, record: note(label) } }))
+      t.check(res.body.uri.endsWith(`/${rkey}`), `Unexpected uri ${res.body.uri}.`)
+    }
+  }),
+
   happy('createRecord fills in a missing $type from the collection', async (t) => {
     const s = await t.createAccount('notype')
     const res = t.ok(
@@ -161,6 +175,22 @@ export default suite('repo.records', [
   sad('createRecord refuses an invalid rkey', async (t) => {
     const s = await t.createAccount('badrkey')
     t.fails(await t.procedure('com.atproto.repo.createRecord', { auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: NOTE, rkey: 'has space', record: note('x') } }), 400)
+  }),
+
+  sad('createRecord refuses record keys outside the allowed syntax', async (t) => {
+    const s = await t.createAccount('rkeybad')
+    const auth = { bearer: s.accessJwt }
+    for (const [label, rkey] of [
+      ['a single dot', '.'],
+      ['two dots', '..'],
+      ['513 characters', 'k'.repeat(513)],
+      ['a slash', 'a/b'],
+      ['a hash', 'a#b'],
+      ['a percent sign', 'a%20b'],
+      ['a letter outside ASCII', 'caf\u00e9'],
+    ] as const) {
+      t.fails(await t.procedure('com.atproto.repo.createRecord', { label: `rkey with ${label}`, auth, body: { repo: s.did, collection: NOTE, rkey, record: note(label) } }), 400)
+    }
   }),
 
   sad('createRecord refuses an invalid collection', async (t) => {

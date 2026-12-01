@@ -6,6 +6,7 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 
 ### Added
 - **Record validation scenarios.** createRecord fills in a missing `$type` from the collection and validates a post with a link facet. It refuses a profile at a record key other than `self`, and putRecord refuses a record that fails its lexicon. applyWrites answers the `validationStatus` of each write, `valid` for a known lexicon and `unknown` for one the PDS does not have.
+- **Record key syntax scenarios.** createRecord accepts every character a record key allows (letters, digits and `_ ~ . : -`), `...`, and a key of 512 characters. It refuses `.`, `..`, a key of 513 characters, and keys with a slash, a hash, a percent sign or a letter outside ASCII.
 
 ## Version 0.2.3
 
