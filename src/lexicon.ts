@@ -32,7 +32,9 @@ export function checkResponse(res: Response): LexiconProblem | undefined {
     if (!res.error) return undefined
     const declared = (def.errors ?? []).map((e) => e.name)
     if (GENERIC_ERRORS.has(res.error) || declared.includes(res.error)) return undefined
-    return { kind: 'error-name', detail: `${res.error} is not declared by ${res.nsid}. Declared: ${declared.join(', ') || 'none'}.` }
+    // INFO: a lexicon with no errors list usually lacks the name, where one with a list means the PDS chose another.
+    const rest = declared.length ? `. Declared: ${declared.join(', ')}.` : ', which declares no error names.'
+    return { kind: 'error-name', detail: `${res.error} is not declared by ${res.nsid}${rest}` }
   }
 
   if (def.output?.encoding !== 'application/json' || res.body === undefined) return undefined

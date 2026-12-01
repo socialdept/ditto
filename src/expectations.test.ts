@@ -112,3 +112,11 @@ test('baseline keeps the rest of the file as written', () => {
   expect(parse(out).expectations.map((e) => e.scenario)).toEqual(['a.b', 'c.d'])
   expect(parse(out).codes).toEqual(['x'])
 })
+
+test('a fail entry does not cover drift', () => {
+  const entries = one('expectations:\n  - scenario: s\n    status: fail\n    reason: answers 500')
+  const drift = finding({ severity: 'drift', detail: 'Lexicon: HandleNotAvailable is not declared' })
+  expect(applyExpectations(result('drift', [drift]), entries, new Set()).verdict).toBe('xpass')
+  const matched = one('expectations:\n  - scenario: s\n    status: fail\n    reason: answers 500\n    match: { detail: "Lexicon*" }')
+  expect(applyExpectations(result('fail', [drift, finding({ detail: 'expected 400, got 500' })]), matched, new Set()).verdict).toBe('fail')
+})

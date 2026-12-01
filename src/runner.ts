@@ -145,11 +145,12 @@ export function applyExpectations(result: TargetResult, entries: Expectation[], 
   let expected: TargetResult['expected']
   const known = entries.find((e) => e.status === 'fail')
   if (known) {
-    if (verdict === 'pass') {
+    // INFO: a fail entry covers spec failures only, so a scenario that now only drifts has outgrown it.
+    if (verdict === 'pass' || verdict === 'drift') {
       verdict = 'xpass'
       expected = pickEntry(known)
       used.add(known)
-    } else if (findings.some((f) => f.severity !== 'note' && findingMatches(known.match, f))) {
+    } else if (findings.some((f) => f.severity === 'fail' && findingMatches(known.match, f))) {
       verdict = 'xfail'
       expected = pickEntry(known)
       used.add(known)

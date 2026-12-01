@@ -31,7 +31,13 @@ export function details(results: ScenarioResult[], verbose: boolean): string {
       const head = () => out.push('', `${r.id}  ${dim(`on ${t.target}`)}`)
       if (t.verdict === 'xpass') {
         head()
-        out.push(`  ${red('xpas')}  Passes, but .ditto.yml says it fails ("${t.expected?.reason}"). Remove the entry, or make it a differs entry if it was for a difference from another PDS.`)
+        const drifts = t.findings.filter((f) => f.severity === 'drift')
+        if (!drifts.length) {
+          out.push(`  ${red('xpas')}  Passes, but .ditto.yml says it fails ("${t.expected?.reason}"). Remove the entry, or make it a differs entry if it was for a difference from another PDS.`)
+          continue
+        }
+        out.push(`  ${red('xpas')}  Only drifts, but .ditto.yml says it fails ("${t.expected?.reason}"). A fail entry covers spec failures only. Make it a differs entry for the drift below, or remove it.`)
+        for (const f of drifts) out.push(`  ${mark(f)}  ${dim(`#${f.step + 1} ${f.label}`)}  ${f.detail}`)
         continue
       }
       const quiet = t.verdict === 'xfail' && !verbose
