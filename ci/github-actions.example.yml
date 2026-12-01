@@ -22,7 +22,7 @@ jobs:
         with:
           repository: socialdept/ditto
           # A release tag, so a new ditto release never changes this job. Raise it after reading the changelog.
-          ref: v0.2.3
+          ref: v0.2.4
           path: ditto
 
       - uses: oven-sh/setup-bun@v2
