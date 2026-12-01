@@ -6,6 +6,7 @@ Each suite is one file under `suites/`. `bun src/cli.ts list` lists every scenar
 | --- | --- |
 | `server.accounts`, `server.sessions` | Account creation, sign-in, refresh, sign-out, describeServer. |
 | `server.identity` | Service-auth tokens, checked against the DID's key, and handle resolution and changes. |
+| `server.handles` | Handles on the PDS's handle domains: which ones sign-up and handle changes accept or refuse, resolveHandle, `/.well-known/atproto-did` and `/tls-check`. |
 | `server.lifecycle` | App passwords, checkAccountStatus, deactivation and activation. |
 | `server.email` | Email confirmation, password reset, email change, account deletion and PLC operation signing, each with the emailed code and with a wrong one. Email sign-in codes. |
 | `repo.records`, `repo.writes`, `repo.blobs` | Record reads and writes, applyWrites, swaps, validation, blobs. |

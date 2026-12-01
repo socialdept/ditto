@@ -2,6 +2,11 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.1
+
+### Added
+- **The `server.handles` suite.** 39 scenarios for handles on a PDS's handle domains: the handles createAccount and updateHandle accept and refuse (syntax, length, disallowed TLDs, other domains, reserved names), resolveHandle, `/.well-known/atproto-did` before and after a handle change, and the `/tls-check` endpoint that on-demand TLS asks.
+
 ## Version 0.2.0
 
 Scenarios are judged against the spec. Before, a PDS was judged by how it differed from the Bluesky reference PDS, so the reference's answers counted as correct even where they break the spec. Now every target is judged on its own, by each scenario's checks and the lexicons, and a comparison with another PDS is optional and reported apart.
