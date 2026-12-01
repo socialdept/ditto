@@ -2,6 +2,16 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.3
+
+### Added
+- **Admin account scenarios.** getAccountInfos leaves out a DID the PDS does not hold. updateAccountEmail clears the email confirmation and refuses an address another account holds. updateAccountPassword ends the sessions made with the old password. deleteAccount of a DID the PDS does not hold succeeds, and deleteAccount refuses a user's own token.
+- **Session scenarios.** createSession answers a wrong password and an unknown identifier with the same status and error name, so a caller cannot tell which accounts exist.
+
+### Changed
+- **More checks in two existing scenarios.** After an admin deleteAccount, getRepo and getLatestCommit must answer `RepoNotFound`. After resetPassword, the old refresh token must be refused.
+- **A known failure for the Bluesky PDS.** It answers 500 for an address another account holds in admin updateAccountEmail, so `ci/bluesky.ditto.yml` lists it.
+
 ## Version 0.2.2
 
 ### Fixed
