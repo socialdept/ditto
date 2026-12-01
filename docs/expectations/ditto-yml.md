@@ -54,13 +54,13 @@ Beside `expectations`, the file takes [`mail.codes`](mail-codes.md) and [`oauth.
 
 ## How entries change the result
 
-| Status | Scenario fails | Scenario passes |
+| Status | Scenario fails | Scenario passes or only drifts |
 | --- | --- | --- |
-| `fail` | `xfail`, the run stays green | `xpass`, the run fails until the entry is removed |
+| `fail` | `xfail`, the run stays green | `xpass`, the run fails until the entry is removed or changed to `differs` |
 | `differs` | spec failures still count | matching differences and drift become notes, and the rest still count |
 | `skip` | not run | not run |
 
-`fail` is for the spec verdict, and `differs` for the comparison with another PDS and for drift. A `differs` entry never forgives a spec failure. A `fail` entry with a `match` only covers failures it matches. A scenario that fails some other way still fails. Entries that name no scenario, and entries that did nothing in a run, are listed after the results, so the file does not go stale.
+`fail` is for the spec verdict, and `differs` for the comparison with another PDS and for drift. A `differs` entry never forgives a spec failure. A `fail` entry never covers drift, so a scenario that only drifts shows as `xpass` with its drift listed. A `fail` entry with a `match` only covers failures it matches. A scenario that fails some other way still fails. Entries that name no scenario, and entries that did nothing in a run, are listed after the results, so the file does not go stale.
 
 ## Writing a first baseline
 

@@ -2,6 +2,11 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.2
+
+### Fixed
+- **A `fail` entry no longer covers drift.** A scenario that fails only on an undeclared error name, or any other drift, showed as `xfail` under a `fail` entry, so a fixed scenario never showed up for removal. It now shows as `xpass` with its drift listed. Change such entries to `differs`, or remove them.
+
 ## Version 0.2.1
 
 ### Added
