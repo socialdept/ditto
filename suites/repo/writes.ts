@@ -36,6 +36,24 @@ export default suite('repo.writes', [
     t.check(res.body.results?.[0]?.uri, 'The create result has no uri.')
   }),
 
+  happy('applyWrites answers the validationStatus of each write', async (t) => {
+    const s = await t.createAccount('statuses')
+    const res = t.ok(
+      await t.procedure('com.atproto.repo.applyWrites', {
+        auth: { bearer: s.accessJwt },
+        body: {
+          repo: s.did,
+          writes: [
+            { $type: `${W}create`, collection: 'app.bsky.feed.post', value: { $type: 'app.bsky.feed.post', text: 'hi', createdAt: '2026-11-28T00:00:00.000Z' } },
+            { $type: `${W}create`, collection: NOTE, value: note('x') },
+          ],
+        },
+      }),
+    )
+    const statuses = res.body.results?.map((r: { validationStatus?: string }) => r.validationStatus).join(',')
+    t.check(statuses === 'valid,unknown', `The statuses are ${statuses}.`)
+  }),
+
   happy('putRecord with the current swapRecord succeeds', async (t) => {
     const s = await t.createAccount('swapok')
     const auth = { bearer: s.accessJwt }

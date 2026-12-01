@@ -47,6 +47,27 @@ export default suite('repo.records', [
     t.check(res.body.validationStatus === undefined, `validationStatus is ${res.body.validationStatus}.`)
   }),
 
+  happy('createRecord fills in a missing $type from the collection', async (t) => {
+    const s = await t.createAccount('notype')
+    const res = t.ok(
+      await t.procedure('com.atproto.repo.createRecord', { auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: POST, record: { text: 'no type', createdAt: '2026-11-28T00:00:00.000Z' } } }),
+    )
+    t.check(res.body.validationStatus === 'valid', `validationStatus is ${res.body.validationStatus}.`)
+    const rkey = res.body.uri.split('/').pop()
+    const got = t.ok(await t.query('com.atproto.repo.getRecord', { query: { repo: s.did, collection: POST, rkey } }))
+    t.check(got.body.value.$type === POST, `The stored $type is ${got.body.value.$type}.`)
+  }),
+
+  happy('createRecord validates a post with a link facet', async (t) => {
+    const s = await t.createAccount('facet')
+    const record = {
+      ...post('see https://example.com'),
+      facets: [{ index: { byteStart: 4, byteEnd: 23 }, features: [{ $type: 'app.bsky.richtext.facet#link', uri: 'https://example.com' }] }],
+    }
+    const res = t.ok(await t.procedure('com.atproto.repo.createRecord', { auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: POST, record } }))
+    t.check(res.body.validationStatus === 'valid', `validationStatus is ${res.body.validationStatus}.`)
+  }),
+
   happy('putRecord creates and then replaces a record', async (t) => {
     const s = await t.createAccount('putter')
     const auth = { bearer: s.accessJwt }
@@ -105,6 +126,18 @@ export default suite('repo.records', [
   sad('createRecord refuses a post that fails its lexicon', async (t) => {
     const s = await t.createAccount('invalid')
     t.fails(await t.procedure('com.atproto.repo.createRecord', { auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: POST, record: { $type: POST, text: 42 } } }), 400)
+  }),
+
+  sad('createRecord refuses a profile at a key other than self', async (t) => {
+    const s = await t.createAccount('profkey')
+    const record = { $type: 'app.bsky.actor.profile', displayName: 'Other' }
+    t.fails(await t.procedure('com.atproto.repo.createRecord', { auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: 'app.bsky.actor.profile', rkey: 'other', record } }), 400)
+  }),
+
+  sad('putRecord refuses a record that fails its lexicon', async (t) => {
+    const s = await t.createAccount('putinvalid')
+    const record = { $type: 'app.bsky.actor.profile', displayName: 42 }
+    t.fails(await t.procedure('com.atproto.repo.putRecord', { auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: 'app.bsky.actor.profile', rkey: 'self', record } }), 400)
   }),
 
   sad('createRecord with validate true refuses an unknown collection', async (t) => {

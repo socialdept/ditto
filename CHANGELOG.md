@@ -2,6 +2,11 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.4
+
+### Added
+- **Record validation scenarios.** createRecord fills in a missing `$type` from the collection and validates a post with a link facet. It refuses a profile at a record key other than `self`, and putRecord refuses a record that fails its lexicon. applyWrites answers the `validationStatus` of each write, `valid` for a known lexicon and `unknown` for one the PDS does not have.
+
 ## Version 0.2.3
 
 ### Added
