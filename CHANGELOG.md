@@ -6,6 +6,7 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 
 ### Added
 - **Admin account scenarios.** getAccountInfos leaves out a DID the PDS does not hold. updateAccountEmail clears the email confirmation and refuses an address another account holds. updateAccountPassword ends the sessions made with the old password. deleteAccount of a DID the PDS does not hold succeeds, and deleteAccount refuses a user's own token.
+- **Invite scenarios.** createAccount refuses a code that does not exist and a code with no uses left, with `InvalidInviteCode`, also on a PDS that does not require invites. getInviteCodes lists the account that used a code, with `available` still the use count the code was made with, as the Bluesky PDS reports it. getAccountInfo shows the code an account signed up with as `invitedBy`.
 - **Session scenarios.** createSession answers a wrong password and an unknown identifier with the same status and error name, so a caller cannot tell which accounts exist.
 
 ### Changed

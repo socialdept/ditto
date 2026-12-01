@@ -75,6 +75,48 @@ export default suite('admin.invites', [
     admin,
   ),
 
+  sad('createAccount refuses an invite code that does not exist', async (t) => {
+    const name = 'nocode'
+    t.fails(await t.procedure('com.atproto.server.createAccount', { body: { handle: t.handle(name), email: t.email(name), password: t.password(name), inviteCode: 'not-a-real-invite-code' } }), 400, 'InvalidInviteCode')
+  }),
+
+  sad(
+    'createAccount refuses an invite code with no uses left',
+    async (t) => {
+      const res = t.ok(await t.procedure('com.atproto.server.createInviteCode', { auth: t.admin(), body: { useCount: 1 } }))
+      await t.createAccount('usedfirst', { inviteCode: res.body.code })
+      const name = 'usedsecond'
+      t.fails(await t.procedure('com.atproto.server.createAccount', { body: { handle: t.handle(name), email: t.email(name), password: t.password(name), inviteCode: res.body.code } }), 400, 'InvalidInviteCode')
+    },
+    admin,
+  ),
+
+  happy(
+    'getInviteCodes lists the account that used a code',
+    async (t) => {
+      const res = t.ok(await t.procedure('com.atproto.server.createInviteCode', { auth: t.admin(), body: { useCount: 2 } }))
+      const s = await t.createAccount('codeuser', { inviteCode: res.body.code })
+      const list = t.ok(await t.query('com.atproto.admin.getInviteCodes', { auth: t.admin(), ignore: ignoreCodes, query: { limit: 500 } }))
+      const found = (list.body.codes as (Code & { uses: { usedBy: string }[] })[]).find((c) => c.code === res.body.code)
+      t.check(found, 'getInviteCodes does not list the code.')
+      // available is the use count the code was made with. What is left is available minus the uses.
+      t.check(found!.available === 2, `The code has available ${found!.available}, where it was made with 2.`)
+      t.check(found!.uses.length === 1 && found!.uses[0]?.usedBy === s.did, `The code's uses are ${JSON.stringify(found!.uses)}.`)
+    },
+    admin,
+  ),
+
+  happy(
+    'getAccountInfo shows the code an account signed up with',
+    async (t) => {
+      const res = t.ok(await t.procedure('com.atproto.server.createInviteCode', { auth: t.admin(), body: { useCount: 1 } }))
+      const s = await t.createAccount('invitedby', { inviteCode: res.body.code })
+      const info = t.ok(await t.query('com.atproto.admin.getAccountInfo', { auth: t.admin(), query: { did: s.did } }))
+      t.check(info.body.invitedBy?.code === res.body.code, `invitedBy is ${JSON.stringify(info.body.invitedBy)}.`)
+    },
+    admin,
+  ),
+
   sad('createInviteCode refuses a call without auth', async (t) => {
     t.fails(await t.procedure('com.atproto.server.createInviteCode', { body: { useCount: 1 } }), 401)
   }),
