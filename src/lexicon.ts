@@ -26,7 +26,8 @@ export type LexiconProblem = { kind: 'output' | 'error-name' | 'unknown-method';
 
 export function checkResponse(res: Response): LexiconProblem | undefined {
   const def = lexicons.getDef(res.nsid) as { type?: string; errors?: { name: string }[]; output?: { encoding?: string } } | undefined
-  if (!def) return res.status >= 400 ? undefined : { kind: 'unknown-method', detail: `${res.nsid} is not in the lexicons.` }
+  // com.example is reserved for examples, so scenarios name made-up methods there, such as ones a stub answers.
+  if (!def) return res.status >= 400 || res.nsid.startsWith('com.example.') ? undefined : { kind: 'unknown-method', detail: `${res.nsid} is not in the lexicons.` }
 
   if (res.status >= 400) {
     if (!res.error) return undefined
