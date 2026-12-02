@@ -98,6 +98,19 @@ export class Stub {
     const { calls } = (await this.control('/calls')) as { calls: StubCall[] }
     return nsid ? calls.filter((c) => c.nsid === nsid) : calls
   }
+
+  /**
+   * Waits until the stub has received at least `count` calls to `nsid`, for calls a PDS makes in the background, and
+   * returns them. After `timeoutMs` it returns what arrived, so the scenario's own check reports the shortfall.
+   */
+  async waitFor(nsid: string, count = 1, timeoutMs = 10_000): Promise<StubCall[]> {
+    const until = Date.now() + timeoutMs
+    for (;;) {
+      const calls = await this.calls(nsid)
+      if (calls.length >= count || Date.now() >= until) return calls
+      await Bun.sleep(100)
+    }
+  }
 }
 
 export type StubCall = { nsid: string; method: string; query: Record<string, string>; headers: Record<string, string>; body: unknown; at: string }
