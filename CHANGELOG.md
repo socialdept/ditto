@@ -2,6 +2,11 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.7
+
+### Added
+- **createAccount with a token signed by the DID's own key.** `migration.account` sends createAccount for an existing DID with a token signed by that DID's key, as a self-hosted DID or another PDS would, next to the existing getServiceAuth ones: accepted and left deactivated, and refused when signed by another key or made for another method or service.
+
 ## Version 0.2.6
 
 ### Added
