@@ -49,6 +49,7 @@ Options:
 
 ci options:
   --image <image>                The candidate image to test, such as a fork's build
+  --env <key=value>              Sets an environment variable on the candidate, such as a fork's own setting. Repeatable
   --logs <file>                  Where a failed run writes every service's log (default reports/<project>.log)
   --keep                         Leave the network running after the run, to look into it`
 
@@ -73,6 +74,7 @@ const { values, positionals } = parseArgs({
     timings: { type: 'boolean' },
     verbose: { type: 'boolean' },
     image: { type: 'string' },
+    env: { type: 'string', multiple: true },
     logs: { type: 'string' },
     keep: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
@@ -111,7 +113,18 @@ async function attachExpectations(targets: TargetsFile) {
 }
 
 /** Options the host handles itself, which the run inside the container does not get. */
-const HOST_VALUES = new Set(['--atmos', '--expectations', '--write-expectations', '--image', '--logs'])
+const HOST_VALUES = new Set(['--atmos', '--expectations', '--write-expectations', '--image', '--env', '--logs'])
+
+/** --env KEY=VALUE pairs, set on the candidate's container. */
+function candidateEnv(pairs: string[]): Record<string, string> {
+  return Object.fromEntries(
+    pairs.map((pair) => {
+      const eq = pair.indexOf('=')
+      if (eq < 1) throw new Error(`--env takes KEY=VALUE, got "${pair}".`)
+      return [pair.slice(0, eq), pair.slice(eq + 1)]
+    }),
+  )
+}
 const HOST_FLAGS = new Set(['--keep'])
 
 /** This command's arguments as a plain `run` inside the container. */
@@ -307,7 +320,7 @@ async function ci(arg: string | undefined): Promise<number> {
     })
   }
   try {
-    net = await up(file, values.image, !!values.compare)
+    net = await up(file, values.image, !!values.compare, candidateEnv(values.env ?? []))
     const targets = await ciTargets(net)
     await attachExpectations(targets)
     return await finish(await inNetwork(net.network, targets, `${net.project}-run`))

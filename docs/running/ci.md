@@ -27,6 +27,7 @@ An image without a `.ditto.yml` of its own can get one from the candidate file, 
 | Option | Meaning |
 | --- | --- |
 | `--image <image>` | The candidate image to test, such as a fork's build. Sets `DITTO_CANDIDATE_IMAGE` for the compose file. |
+| `--env <key=value>` | Sets an environment variable on the candidate's container, on top of the candidate file's. Repeat it for more. A fork uses it for settings upstream does not have, such as a development mode that lets it reach the stub services. |
 | `--compare bluesky` | Start a Bluesky PDS and compare the candidate with it. Its own spec results are shown, from its known results in [`ci/bluesky.ditto.yml`](../../ci/bluesky.ditto.yml), and do not change the exit status. |
 | `--logs <file>` | Where a failed run writes the service logs. |
 | `--keep` | Leave the network running after the run, to look into it. |
