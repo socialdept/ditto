@@ -1,19 +1,57 @@
-import { Secp256k1Keypair } from '@atproto/crypto'
-import { jsonToLex } from '@atproto/lexicon'
-import { COMMIT_MAC_PROFILE, createSpaceCredential, RECORD_MAC_PROFILE, verifyCommit, verifyRecord } from '@atproto/space'
+import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
+import { parseCid } from '@atproto/lex-data'
+import { jsonToLex, lexToJson } from '@atproto/lexicon'
+import { COMMIT_MAC_PROFILE, createSpaceCredential, LtHash, RECORD_MAC_PROFILE, RepoCommit, spaceHostAud, verifyCommit, verifyRecord, verifyRepoStarFull } from '@atproto/space'
 import { macRequest, SpaceCredential } from '../../src/space-credential.ts'
-import { happy, sad, suite, type Context } from '../../src/scenario.ts'
+import { happy, sad, suite, type Context, type Stub } from '../../src/scenario.ts'
 
 // Reading a space as a syncer (the 0.4.600 beta): space credentials presented with RFC 9421 signatures, MACs over
 // commits and records, and the writer set the space's PDS keeps and publishes through listWriters.
 
 const SPACE_TYPE = 'com.example.ditto.group'
 const NOTE = 'com.example.ditto.note'
+const OTHER = 'com.example.ditto.other'
 
 type Session = { did: string; accessJwt: string }
 type Did = `did:${string}:${string}`
 const auth = (s: Session) => ({ bearer: s.accessJwt })
 const plc = { needs: ['plc' as const] }
+const stubs = { needs: ['stubs' as const] }
+const plcAndStubs = { needs: ['plc' as const, 'stubs' as const] }
+
+const UPDATE = 'com.atproto.space.notifySpaceUpdate'
+const CONFIRM = 'com.atproto.space.confirmRegistration'
+const REPO_WRITE = 'com.atproto.space.defs#repoWrite'
+const REPO_REMOVED = 'com.atproto.space.defs#repoRemoved'
+
+/** A TID for a moment `offsetMs` from now, the form a repo revision takes. */
+function tidAt(offsetMs = 0): string {
+  const alphabet = '234567abcdefghijklmnopqrstuvwxyz'
+  let n = (BigInt(Date.now() + offsetMs) * 1000n) << 10n
+  let out = ''
+  for (let i = 0; i < 13; i++) {
+    out = alphabet[Number(n & 31n)] + out
+    n >>= 5n
+  }
+  return out
+}
+
+/** Follows each cursor to the last page, at most 20 pages. */
+async function pageAll(fetchPage: (cursor?: string) => Promise<any>): Promise<any[]> {
+  const pages: any[] = []
+  let cursor: string | undefined
+  do {
+    const page = await fetchPage(cursor)
+    pages.push(page)
+    cursor = page?.cursor
+  } while (cursor && pages.length < 20)
+  return pages
+}
+
+/** Applies listRepoOps entries to a syncer's copy of a repo. */
+const replay = (ops: { collection: string; rkey: string; cid?: string; prev?: string }[], into = new RepoCommit()) =>
+  into.applyOps(ops.map((op) => ({ collection: op.collection as never, rkey: op.rkey as never, cid: op.cid ? parseCid(op.cid) : null, prev: op.prev ? parseCid(op.prev) : null })))
+
 
 async function createSpace(t: Context, authority: Session, members: Session[] = [], label = 'createSpace'): Promise<string> {
   const res = t.ok(await t.procedure('com.atproto.space.createSpace', { label, auth: auth(authority), body: { spaceType: SPACE_TYPE, policy: { $type: 'com.atproto.memberspace.policy' } } }))
@@ -238,4 +276,348 @@ export default suite('space.sync', [
     },
     plc,
   ),
+
+  // listRepoOps: the oplog a syncer replays.
+
+  happy('listRepoOps pages through one revision\'s ops and resumes from a cursor mid-revision', async (t) => {
+    const authority = await t.createAccount('syopsa')
+    const space = await createSpace(t, authority)
+    const writes = ['a', 'b', 'c', 'd', 'e'].map((rkey) => ({ $type: 'com.atproto.space.applyWrites#create', collection: NOTE, rkey, value: { $type: NOTE, text: rkey } }))
+    t.ok(await t.procedure('com.atproto.space.applyWrites', { auth: auth(authority), body: { space, repo: authority.did, writes } }))
+    const pages = await pageAll(async (cursor) => t.ok(await t.query('com.atproto.space.listRepoOps', { label: 'listRepoOps with a limit of 2', auth: auth(authority), query: { space, repo: authority.did, limit: '2', ...(cursor ? { cursor } : {}) } })).body)
+    const got = pages.map((p) => (p?.ops ?? []).map((op: any) => op.rkey).join(''))
+    t.check(got.join('|') === 'ab|cd|e', `listRepoOps paged as ${got.join('|')}.`)
+  }),
+
+  happy('listRepoOps takes since and a cursor together', async (t) => {
+    const authority = await t.createAccount('syopss')
+    const space = await createSpace(t, authority)
+    await write(t, authority, space, 'synced')
+    const since = t.ok(await t.query('com.atproto.space.getLatestCommit', { auth: auth(authority), query: { space, repo: authority.did } })).body?.commit?.rev
+    for (const rkey of ['a', 'b', 'c']) await write(t, authority, space, rkey)
+    const pages = await pageAll(async (cursor) => t.ok(await t.query('com.atproto.space.listRepoOps', { label: 'listRepoOps since the first write', auth: auth(authority), query: { space, repo: authority.did, since, limit: '1', ...(cursor ? { cursor } : {}) } })).body)
+    const got = pages.flatMap((p) => (p?.ops ?? []).map((op: any) => op.rkey))
+    t.check(got.join() === 'a,b,c', `listRepoOps since the first write listed ${got.join()}.`)
+  }),
+
+  happy(
+    'a syncer replays listRepoOps page by page to a commit that each page carries with a MAC',
+    async (t) => {
+      const { writer, reader, space } = await setup(t, 'syreplay')
+      t.ok(await t.procedure('com.atproto.space.putRecord', { label: 'putRecord two', auth: auth(writer), body: { space, repo: writer.did, collection: NOTE, rkey: 'two', record: { $type: NOTE, text: 'first' } } }))
+      t.ok(await t.procedure('com.atproto.space.putRecord', { label: 'putRecord two again', auth: auth(writer), body: { space, repo: writer.did, collection: NOTE, rkey: 'two', record: { $type: NOTE, text: 'revised' } } }))
+      t.ok(await t.procedure('com.atproto.space.deleteRecord', { auth: auth(writer), body: { space, repo: writer.did, collection: NOTE, rkey: 'fromwriter' } }))
+      const cred = await SpaceCredential.authorize(t, space, reader)
+      const kem = await kemKey(t, writer.did)
+      t.check(!!kem, "The writer's PLC data has no atproto_kem key.")
+      const local = new RepoCommit()
+      let ops = 0
+      let last: any
+      await pageAll(async (cursor) => {
+        const mac = await macRequest(kem!, COMMIT_MAC_PROFILE)
+        const headers = { ...(await cred!.headers(writer.did)), 'accept-signature': mac.header }
+        const res = t.ok(await t.query('com.atproto.space.listRepoOps', { label: 'listRepoOps with the credential', headers, query: { space, repo: writer.did, limit: '1', ...(cursor ? { cursor } : {}) } }))
+        last = jsonToLex(res.body.commit)
+        try {
+          verifyCommit(last, { space, repo: writer.did, ...mac.encapsulation, headers: new Headers(res.headers) } as never)
+        } catch (err) {
+          t.check(false, `A page's commit MAC did not verify: ${(err as Error).message}`)
+        }
+        replay(res.body.ops, local)
+        ops += res.body.ops.length
+        return res.body
+      })
+      t.check(ops === 4, `The oplog held ${ops} ops, expected 4.`)
+      t.check(local.matches(last), 'Replaying the oplog does not reach the commit listRepoOps answered.')
+    },
+    plc,
+  ),
+
+  happy('listRepoOps inlines only a record\'s current value, and none with excludeValues', async (t) => {
+    const authority = await t.createAccount('syopsv')
+    const space = await createSpace(t, authority)
+    for (const text of ['first', 'second']) {
+      t.ok(await t.procedure('com.atproto.space.putRecord', { label: `putRecord ${text}`, auth: auth(authority), body: { space, repo: authority.did, collection: NOTE, rkey: 'self', record: { $type: NOTE, text } } }))
+    }
+    const ops = t.ok(await t.query('com.atproto.space.listRepoOps', { auth: auth(authority), query: { space, repo: authority.did } })).body?.ops ?? []
+    t.check(ops.length === 2 && ops[0].value === undefined && ops[1].value?.text === 'second', `listRepoOps listed ${JSON.stringify(ops.map((o: any) => o.value ?? null))}.`)
+    const bare = t.ok(await t.query('com.atproto.space.listRepoOps', { label: 'listRepoOps with excludeValues', auth: auth(authority), query: { space, repo: authority.did, excludeValues: 'true' } })).body?.ops ?? []
+    t.check(bare.length === 2 && bare.every((op: any) => op.value === undefined), 'listRepoOps with excludeValues still inlined a value.')
+  }),
+
+  sad('listRepoOps refuses a malformed cursor', async (t) => {
+    const authority = await t.createAccount('syopsc')
+    const space = await createSpace(t, authority)
+    await write(t, authority, space, 'first')
+    t.fails(await t.query('com.atproto.space.listRepoOps', { auth: auth(authority), query: { space, repo: authority.did, cursor: 'not-a-cursor' } }), 400, 'InvalidCursor')
+  }),
+
+  // Full-state recovery: listRecords and getRepo.
+
+  happy(
+    'a syncer rebuilds the latest commit from listRecords, and from a getRepo archive it verifies',
+    async (t) => {
+      const { writer, reader, space } = await setup(t, 'syfull')
+      t.ok(await t.procedure('com.atproto.space.createRecord', { label: 'createRecord in another collection', auth: auth(writer), body: { space, repo: writer.did, collection: OTHER, rkey: 'two', record: { $type: OTHER, text: 'other' } } }))
+      const cred = await SpaceCredential.authorize(t, space, reader)
+      const kem = await kemKey(t, writer.did)
+      t.check(!!kem, "The writer's PLC data has no atproto_kem key.")
+
+      const commitMac = await macRequest(kem!, COMMIT_MAC_PROFILE)
+      const latest = t.ok(await t.query('com.atproto.space.getLatestCommit', { label: 'getLatestCommit with the credential', headers: { ...(await cred!.headers(writer.did)), 'accept-signature': commitMac.header }, query: { space, repo: writer.did } }))
+      const commit = jsonToLex(latest.body.commit) as any
+      const records = (await pageAll(async (cursor) => t.ok(await t.query('com.atproto.space.listRecords', { label: 'listRecords with a limit of 1', headers: await cred!.headers(writer.did), query: { space, repo: writer.did, limit: '1', ...(cursor ? { cursor } : {}) } })).body)).flatMap((p) => p?.records ?? [])
+      t.check(records.length === 2, `listRecords listed ${records.length} records, expected 2.`)
+      const rebuilt = RepoCommit.fromRecords(records.map((r: any) => ({ collection: r.collection, rkey: r.rkey, cid: parseCid(r.cid) })))
+      t.check(rebuilt.matches(commit), 'The records listRecords lists do not make up the latest commit.')
+
+      const repoMac = await macRequest(kem!, COMMIT_MAC_PROFILE)
+      const star = await t.query('com.atproto.space.getRepo', { label: 'getRepo with the credential', headers: { ...(await cred!.headers(writer.did)), 'accept-signature': repoMac.header }, query: { space, repo: writer.did } })
+      t.ok(star)
+      t.check(star.bytes instanceof Uint8Array, `getRepo answered ${star.contentType}, not an archive.`)
+      try {
+        const repo = await verifyRepoStarFull([star.bytes!], { space, repo: writer.did, ...repoMac.encapsulation, headers: new Headers(star.headers) } as never)
+        t.check(repo.commit.rev === commit.rev, `The archive is at ${repo.commit.rev}, the latest commit at ${commit.rev}.`)
+        const listed = repo.records.map((r: any) => `${r.collection}/${r.rkey}`)
+        t.check(listed.length === 2 && listed.includes(`${OTHER}/two`) && listed.includes(`${NOTE}/fromwriter`), `The archive holds ${listed.join(', ')}.`)
+      } catch (err) {
+        t.check(false, `The getRepo archive did not verify: ${(err as Error).message}`)
+      }
+    },
+    plc,
+  ),
+
+  happy(
+    'a cleared repo lists no new ops, and getRepo answers it empty at the same revision',
+    async (t) => {
+      const { writer, reader, space } = await setup(t, 'syclear')
+      const cred = await SpaceCredential.authorize(t, space, reader)
+      const kem = await kemKey(t, writer.did)
+      t.check(!!kem, "The writer's PLC data has no atproto_kem key.")
+      const read = async (nsid: string, query: Record<string, string>, label: string) => {
+        const mac = await macRequest(kem!, COMMIT_MAC_PROFILE)
+        return { mac, res: await t.query(nsid, { label, headers: { ...(await cred!.headers(writer.did)), 'accept-signature': mac.header }, query: { space, repo: writer.did, ...query } }) }
+      }
+      const synced = t.ok((await read('com.atproto.space.listRepoOps', {}, 'listRepoOps before the clear')).res).body
+      t.ok(await t.procedure('com.atproto.space.clearRecords', { auth: auth(writer), body: { space, repo: writer.did } }))
+      const after = t.ok((await read('com.atproto.space.listRepoOps', { since: synced.commit.rev }, 'listRepoOps since, after the clear')).res).body
+      t.check(after.ops.length === 0, `listRepoOps since the last sync listed ${after.ops.length} ops after a clear.`)
+      t.check(after.commit.rev !== synced.commit.rev, 'The clear did not move the commit to a new revision.')
+      const { mac, res } = await read('com.atproto.space.getRepo', {}, 'getRepo after the clear')
+      t.ok(res)
+      try {
+        const repo = await verifyRepoStarFull([res.bytes!], { space, repo: writer.did, ...mac.encapsulation, headers: new Headers(res.headers) } as never)
+        t.check(repo.commit.rev === after.commit.rev && repo.records.length === 0, `getRepo answered ${repo.records.length} records at ${repo.commit.rev}.`)
+      } catch (err) {
+        t.check(false, `The getRepo archive did not verify: ${(err as Error).message}`)
+      }
+    },
+    plc,
+  ),
+
+  sad(
+    'getLatestCommit, listRepoOps and getRepo answer RepoNotFound for a repo that never wrote',
+    async (t) => {
+      const authority = await t.createAccount('synorepo')
+      const reader = await t.createAccount('synorepor')
+      const space = await createSpace(t, authority, [reader])
+      const cred = await SpaceCredential.authorize(t, space, reader)
+      const kem = await kemKey(t, authority.did)
+      t.check(!!kem, "The authority's PLC data has no atproto_kem key.")
+      for (const nsid of ['com.atproto.space.getLatestCommit', 'com.atproto.space.listRepoOps', 'com.atproto.space.getRepo']) {
+        const mac = await macRequest(kem!, COMMIT_MAC_PROFILE)
+        t.fails(await t.query(nsid, { headers: { ...(await cred!.headers(authority.did)), 'accept-signature': mac.header }, query: { space, repo: authority.did } }), 400, 'RepoNotFound')
+      }
+    },
+    plc,
+  ),
+
+  // Registrations: a syncer that asks to be told about each write.
+
+  happy(
+    'a notify registration is confirmed once, and each write is sent to it with its token',
+    async (t) => {
+      const { authority, reader, space, syncer } = await registered(t, 'syreg', 'first-token')
+      const confirmed = await syncer.calls(CONFIRM)
+      const c = confirmed[0]?.body as any
+      t.check(confirmed.length === 1 && c?.space === space && c?.token === 'first-token' && typeof c?.challenge === 'string', `The syncer was asked to confirm ${JSON.stringify(confirmed.map((x) => x.body))}.`)
+      await write(t, authority, space, 'forwarded')
+      const updates = (await syncer.waitFor(UPDATE)).map((x) => x.body as any)
+      t.check(updates.length === 1 && updates[0]?.space === space && updates[0]?.token === 'first-token' && updates[0]?.update?.$type === REPO_WRITE && updates[0]?.update?.repo === authority.did, `The syncer was sent ${JSON.stringify(updates)}.`)
+      await SpaceCredential.authorize(t, space, reader, 'authorizeSpaceSync renewing the registration', { notify: { endpoint: syncer.url, token: 'first-token' } })
+      t.check((await syncer.calls(CONFIRM)).length === 1, 'Renewing a registration with the same token asked for confirmation again.')
+    },
+    stubs,
+  ),
+
+  happy(
+    'a registration with another token is a separate registration',
+    async (t) => {
+      const { authority, reader, space, syncer } = await registered(t, 'syregtwo', 'first-token')
+      await SpaceCredential.authorize(t, space, reader, 'authorizeSpaceSync with a second token', { notify: { endpoint: syncer.url, token: 'second-token' } })
+      await write(t, authority, space, 'forwarded')
+      const tokens = (await syncer.waitFor(UPDATE, 2)).map((x) => (x.body as any)?.token).sort()
+      t.check(tokens.join() === 'first-token,second-token', `The syncer was sent updates with tokens ${tokens.join()}.`)
+    },
+    stubs,
+  ),
+
+  sad(
+    'authorizeSpaceSync is refused when the syncer does not echo the challenge',
+    async (t) => {
+      const authority = await t.createAccount('syregno')
+      const reader = await t.createAccount('syregnor')
+      const space = await createSpace(t, authority, [reader])
+      const syncer = await t.stub()
+      await syncer.respond(CONFIRM, { body: { challenge: 'not-the-one' } })
+      const delegationToken = t.ok(await t.query('com.atproto.space.getDelegationToken', { auth: auth(reader), query: { space } })).body?.token
+      const credentialKey = (await P256Keypair.create()).did()
+      t.fails(await t.procedure('com.atproto.space.authorizeSpaceSync', { body: { space, credentialKey, delegationToken, notify: { endpoint: syncer.url, token: 'notify-token' } } }), 400, 'RegistrationNotConfirmed')
+      await write(t, authority, space, 'unforwarded')
+      const updates = await syncer.waitFor(UPDATE, 1, 2_000)
+      t.check(updates.length === 0, `An unconfirmed registration was sent ${updates.length} updates.`)
+    },
+    stubs,
+  ),
+
+  happy(
+    'deleteSpace sends each registration a deletion notice',
+    async (t) => {
+      const { authority, space, syncer } = await registered(t, 'syregdel')
+      t.ok(await t.procedure('com.atproto.space.deleteSpace', { auth: auth(authority), body: { space } }))
+      const types = (await syncer.waitFor(UPDATE)).map((x) => (x.body as any)?.update?.$type)
+      t.check(types.length === 1 && types[0] === 'com.atproto.space.notifySpaceUpdate#spaceDeleted', `After deleteSpace the syncer was sent ${JSON.stringify(types)}.`)
+    },
+    stubs,
+  ),
+
+  happy(
+    'forwarded writes chain by space revision, in the order listWriters lists them',
+    async (t) => {
+      const { authority, writer, space, syncer, cred } = await registered(t, 'sychain')
+      await write(t, authority, space, 'one')
+      await write(t, writer, space, 'two')
+      await write(t, authority, space, 'three', 'again', 'createRecord three')
+      const writes = (await syncer.waitFor(UPDATE, 3)).map((x) => (x.body as any)?.update).filter((u) => u?.$type === REPO_WRITE).sort((a, b) => (a.spaceRev < b.spaceRev ? -1 : 1))
+      t.check(writes.length === 3, `The syncer was sent ${writes.length} writes, expected 3.`)
+      t.check(writes[0]?.prevSpaceRev === undefined && writes[1]?.prevSpaceRev === writes[0]?.spaceRev && writes[2]?.prevSpaceRev === writes[1]?.spaceRev, `The writes chain as ${JSON.stringify(writes.map((w) => [w.prevSpaceRev ?? null, w.spaceRev]))}.`)
+      const listed = entries(t.ok(await listWriters(t, space, await cred.headers(authority.did))).body).map((r) => r.spaceRev)
+      const last = writes.slice(1).map((w) => w.spaceRev)
+      t.check(listed.join() === last.join(), `listWriters lists revisions ${listed.join()}, the last write of each repo was at ${last.join()}.`)
+    },
+    stubs,
+  ),
+
+  happy(
+    'removeWriter is forwarded in the same sequence as writes',
+    async (t) => {
+      const { authority, writer, space, syncer, cred } = await registered(t, 'syfwdrm')
+      await write(t, writer, space, 'one')
+      t.ok(await t.procedure('com.atproto.space.removeWriter', { auth: auth(authority), body: { space, repo: writer.did } }))
+      const updates = (await syncer.waitFor(UPDATE, 2)).map((x) => (x.body as any)?.update)
+      const written = updates.find((u) => u?.$type === REPO_WRITE)
+      const removed = updates.find((u) => u?.$type === REPO_REMOVED)
+      const { cursor } = t.ok(await listWriters(t, space, await cred.headers(authority.did))).body ?? {}
+      t.check(updates.length === 2 && removed?.repo === writer.did && removed?.spaceRev === cursor && removed?.prevSpaceRev === written?.spaceRev, `The syncer was sent ${JSON.stringify(updates)}, listWriters ends at ${cursor}.`)
+    },
+    stubs,
+  ),
+
+  // notifyRepoUpdate: a writer's PDS telling the space's PDS about a new commit, with service auth from the writer.
+
+  happy('notifyRepoUpdate ignores a revision the space already has, or an older one', async (t) => {
+    const authority = await t.createAccount('synotold')
+    const writer = await t.createAccount('synotoldw')
+    const space = await createSpace(t, authority, [writer])
+    await write(t, writer, space, 'one')
+    const older = t.ok(await t.query('com.atproto.space.getLatestCommit', { label: 'getLatestCommit after one write', auth: auth(writer), query: { space, repo: writer.did } })).body?.commit?.rev
+    await write(t, writer, space, 'two')
+    const current = t.ok(await t.query('com.atproto.space.getLatestCommit', { label: 'getLatestCommit after two writes', auth: auth(writer), query: { space, repo: writer.did } })).body?.commit?.rev
+    const cred = await SpaceCredential.authorize(t, space, authority)
+    const headers = await cred!.headers(authority.did)
+    const before = JSON.stringify(entries(t.ok(await listWriters(t, space, headers, {}, 'listWriters before')).body))
+    for (const [label, repoRev] of [['the older revision', older], ['the current revision', current]]) {
+      t.ok(await notifyRepoUpdate(t, writer, authority, { space, repoRev, data: new Uint8Array(32) }, `notifyRepoUpdate with ${label}`))
+    }
+    const after = JSON.stringify(entries(t.ok(await listWriters(t, space, headers, {}, 'listWriters after')).body))
+    t.check(after === before, `listWriters changed from ${before} to ${after}.`)
+  }),
+
+  happy('notifyRepoUpdate admits a non-member when writes are public, and allows a minute of clock skew', async (t) => {
+    const authority = await t.createAccount('synotpub')
+    const writer = await t.createAccount('synotpubw')
+    const space = (t.ok(await t.procedure('com.atproto.space.createSpace', { auth: auth(authority), body: { spaceType: SPACE_TYPE, policy: { $type: 'com.atproto.memberspace.policy', publicWrite: true } } }))).body.space as string
+    t.ok(await notifyRepoUpdate(t, writer, authority, { space, repoRev: tidAt(60_000) }))
+    const cred = await SpaceCredential.authorize(t, space, authority)
+    const repos = entries(t.ok(await listWriters(t, space, await cred!.headers(authority.did))).body).map((r) => r.repo)
+    t.check(repos.join() === writer.did, `listWriters listed ${repos.join()}.`)
+  }),
+
+  sad('notifyRepoUpdate refuses a revision too far in the future', async (t) => {
+    const authority = await t.createAccount('synotfut')
+    const writer = await t.createAccount('synotfutw')
+    const space = await createSpace(t, authority, [writer])
+    t.fails(await notifyRepoUpdate(t, writer, authority, { space, repoRev: tidAt(10 * 60_000) }), 400, 'FutureRev')
+  }),
+
+  sad('notifyRepoUpdate refuses a token from another repo than the one named', async (t) => {
+    const authority = await t.createAccount('synotspf')
+    const writer = await t.createAccount('synotspfw')
+    const other = await t.createAccount('synotspfo')
+    const space = await createSpace(t, authority, [writer, other])
+    t.fails(await notifyRepoUpdate(t, writer, authority, { space, repo: other.did }), 403, 'Forbidden')
+  }),
+
+  sad('notifyRepoUpdate refuses a token addressed to another space host', async (t) => {
+    const authority = await t.createAccount('synotaud')
+    const writer = await t.createAccount('synotaudw')
+    const space = await createSpace(t, authority, [writer])
+    t.fails(await notifyRepoUpdate(t, writer, authority, { space }, 'notifyRepoUpdate', spaceHostAud(writer.did as Did)), 403, 'Forbidden')
+  }),
+
+  sad('notifyRepoUpdate refuses a non-member and a member without write access', async (t) => {
+    const authority = await t.createAccount('synotmem')
+    const stranger = await t.createAccount('synotmems')
+    const reader = await t.createAccount('synotmemr')
+    const space = await createSpace(t, authority)
+    t.ok(await t.procedure('com.atproto.memberspace.putMembers', { auth: auth(authority), body: { space, members: [{ did: reader.did, read: true, write: false }] } }))
+    t.fails(await notifyRepoUpdate(t, stranger, authority, { space }, 'notifyRepoUpdate from a non-member'), 403, 'Forbidden')
+    t.fails(await notifyRepoUpdate(t, reader, authority, { space }, 'notifyRepoUpdate from a member who may only read'), 403, 'Forbidden')
+  }),
+
+  sad('notifyRepoUpdate answers SpaceNotFound for a deleted space', async (t) => {
+    const authority = await t.createAccount('synotdel')
+    const writer = await t.createAccount('synotdelw')
+    const space = await createSpace(t, authority, [writer])
+    t.ok(await t.procedure('com.atproto.space.deleteSpace', { auth: auth(authority), body: { space } }))
+    t.fails(await notifyRepoUpdate(t, writer, authority, { space }), 400, 'SpaceNotFound')
+  }),
 ])
+
+/** The setup accounts and space, with a stub syncer registered through the reader's credential. */
+async function registered(t: Context, name: string, token = 'notify-token') {
+  const base = await setupEmpty(t, name)
+  const syncer: Stub = await t.stub()
+  const cred = (await SpaceCredential.authorize(t, base.space, base.reader, 'authorizeSpaceSync with a notify registration', { notify: { endpoint: syncer.url, token } }))!
+  return { ...base, syncer, cred }
+}
+
+/** Like setup, with no records written. */
+async function setupEmpty(t: Context, name: string) {
+  const authority = await t.createAccount(`${name}a`)
+  const writer = await t.createAccount(`${name}w`)
+  const reader = await t.createAccount(`${name}r`)
+  const space = await createSpace(t, authority, [writer, reader])
+  return { authority, writer, reader, space }
+}
+
+/**
+ * Sends notifyRepoUpdate to the space's PDS as `writer`'s PDS would, with a service token the writer's PDS issues for
+ * the space host.
+ */
+async function notifyRepoUpdate(t: Context, writer: Session, authority: Session, update: { space: string; repo?: string; repoRev?: string; data?: Uint8Array }, label = 'notifyRepoUpdate', aud = spaceHostAud(authority.did as Did)) {
+  const lxm = 'com.atproto.space.notifyRepoUpdate'
+  const token = t.ok(await t.query('com.atproto.server.getServiceAuth', { label: `getServiceAuth for ${label}`, auth: auth(writer), query: { aud, lxm } })).body?.token
+  const body = lexToJson({ repo: writer.did, repoRev: tidAt(), data: new LtHash().digest(), ...update } as never)
+  return t.procedure(lxm, { label, auth: { bearer: token }, body })
+}

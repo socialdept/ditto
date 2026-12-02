@@ -16,14 +16,14 @@ export class SpaceCredential {
   ) {}
 
   /**
-   * Asks the space's PDS for a credential, with a delegation token from `as`'s own PDS, or without one. Returns
-   * undefined when the PDS refuses, after `t.ok` has recorded the failure.
+   * Asks the space's PDS for a credential, with a delegation token from `as`'s own PDS, or without one. `extra` adds
+   * fields to the request, such as a `notify` registration. Fails the scenario when the PDS refuses.
    */
-  static async authorize(t: Context, space: string, as?: Session, label = 'authorizeSpaceSync'): Promise<SpaceCredential | undefined> {
+  static async authorize(t: Context, space: string, as?: Session, label = 'authorizeSpaceSync', extra: Record<string, unknown> = {}): Promise<SpaceCredential | undefined> {
     let delegationToken: string | undefined
     if (as) delegationToken = t.ok(await t.query('com.atproto.space.getDelegationToken', { label: `getDelegationToken for ${label}`, auth: { bearer: as.accessJwt }, query: { space } })).body?.token
     const key = await P256Keypair.create()
-    const res = t.ok(await t.procedure('com.atproto.space.authorizeSpaceSync', { label, body: { space, credentialKey: key.did(), ...(delegationToken ? { delegationToken } : {}) } }))
+    const res = t.ok(await t.procedure('com.atproto.space.authorizeSpaceSync', { label, body: { space, credentialKey: key.did(), ...(delegationToken ? { delegationToken } : {}), ...extra } }))
     return new SpaceCredential(res.body.credential, key, res.body.spaceRev)
   }
 
