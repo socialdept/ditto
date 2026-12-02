@@ -18,3 +18,9 @@ test('a method outside the lexicons is drift, except under com.example, which sc
   expect(ok('org.example.unknown.method')?.kind).toBe('unknown-method')
   expect(ok('com.example.ditto.ping')).toBeUndefined()
 })
+
+test('auth errors from service tokens and space credentials need no declaration', () => {
+  for (const error of ['BadJwtAudience', 'BadSpaceSignature', 'InvalidCredential']) {
+    expect(checkResponse({ nsid: 'com.atproto.space.listRecords', kind: 'query', status: 401, contentType: 'application/json', body: { error }, error, headers: {}, ms: 1 })).toBeUndefined()
+  }
+})

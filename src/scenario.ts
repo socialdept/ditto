@@ -1,6 +1,7 @@
 // Scenarios and the context they run with. A scenario states what the protocol expects. It runs against the
 // reference first: if the reference disagrees with the scenario, the scenario is wrong, not the reference.
 
+import { Secp256k1Keypair } from '@atproto/crypto'
 import { lexToJson } from '@atproto/lexicon'
 import { DEFAULT_CODES } from './expectations.ts'
 import { messages } from './mail.ts'
@@ -67,14 +68,30 @@ export class Stub {
   readonly did: string
   /** The address the PDS reaches the stub at. XRPC calls go to {url}/xrpc/{nsid}, files to {url}/{path}. */
   readonly url: string
+  /** The hex secp256k1 key behind the DID's #atproto method, for signing as the stub's DID. */
+  readonly signingKey: string
 
   constructor(
     private base: string,
-    info: { id: string; did: string; url: string },
+    info: { id: string; did: string; url: string; signingKey: string },
   ) {
     this.id = info.id
     this.did = info.did
     this.url = info.url
+    this.signingKey = info.signingKey
+  }
+
+  /**
+   * A service auth token from the stub's DID, signed with its #atproto key as a PDS would issue one for an account, or
+   * with `signingKey` in its place to forge one.
+   */
+  async serviceAuth(aud: string, lxm: string, opts: { expiresInSec?: number; signingKey?: string } = {}): Promise<string> {
+    const expiresInSec = opts.expiresInSec ?? 60
+    const key = await Secp256k1Keypair.import(opts.signingKey ?? this.signingKey)
+    const now = Math.floor(Date.now() / 1000)
+    const part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
+    const input = `${part({ typ: 'JWT', alg: 'ES256K' })}.${part({ iss: this.did, aud, lxm, iat: now, exp: now + expiresInSec, jti: crypto.randomUUID() })}`
+    return `${input}.${Buffer.from(await key.sign(new TextEncoder().encode(input))).toString('base64url')}`
   }
 
   private async control(path: string, init?: RequestInit) {
@@ -97,6 +114,19 @@ export class Stub {
   async calls(nsid?: string): Promise<StubCall[]> {
     const { calls } = (await this.control('/calls')) as { calls: StubCall[] }
     return nsid ? calls.filter((c) => c.nsid === nsid) : calls
+  }
+
+  /**
+   * Waits until the stub has received at least `count` calls to `nsid`, for calls a PDS makes in the background, and
+   * returns them. After `timeoutMs` it returns what arrived, so the scenario's own check reports the shortfall.
+   */
+  async waitFor(nsid: string, count = 1, timeoutMs = 10_000): Promise<StubCall[]> {
+    const until = Date.now() + timeoutMs
+    for (;;) {
+      const calls = await this.calls(nsid)
+      if (calls.length >= count || Date.now() >= until) return calls
+      await Bun.sleep(100)
+    }
   }
 }
 
@@ -320,7 +350,7 @@ export class Context {
     if (!base) throw new ExpectationFailed(`${this.target.name} has no stub services configured.`)
     const res = await fetch(`${base}/_stubs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ services }) })
     if (!res.ok) throw new ExpectationFailed(`The stub service refused a new stub: ${res.status} ${await res.text()}`)
-    return new Stub(base, (await res.json()) as { id: string; did: string; url: string })
+    return new Stub(base, (await res.json()) as { id: string; did: string; url: string; signingKey: string })
   }
 
   /**

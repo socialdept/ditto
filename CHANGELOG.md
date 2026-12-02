@@ -8,6 +8,8 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 - **Stub services.** `ditto ci` starts a stubs service beside the PDSes, and `t.stub()` gives a scenario a service with its own `did:plc` that records every call and answers what the scenario sets. Scenarios that need one are marked `needs: ['stubs']`.
 - **`ditto ci --env KEY=VALUE`.** Sets environment variables on the candidate, for a fork's own settings, without a candidate file of its own.
 - **`space.access` suite.** Who gets a space credential under each policy, with a stub as the managing app of a managed space and another as a client app signing attestations.
+- **`space.sync` suite.** Reading a space with a space credential, the writer set, MACs over commits and records, the oplog and getRepo archives, notify registrations to a stub syncer, and notifyRepoUpdate, each case both with a token from getServiceAuth and with one signed by the writer's key.
+- **Stub signing keys.** A stub's DID now has an `#atproto` key that scenarios can sign with, through `stub.serviceAuth(aud, lxm)`.
 - **`space.manage` suite.** Creating, reading, changing and deleting permissioned spaces, their policies and their members.
 - **`space.records` suite.** Records in permissioned spaces, the 0.4.600 beta: every write method, the refusals the reference gives, validation and listing.
 - **`proxy.service` suite.** `atproto-proxy` calls to a stub: the request and its service auth token, the service's errors, and refused headers.
@@ -15,6 +17,7 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 ### Changed
 - **Reference PDS 0.4.600.** The reference, the partner and the built-in Bluesky candidate run `ghcr.io/bluesky-social/pds:0.4.600` (`@atproto/pds` 0.6.0), which adds permissioned spaces. Its DID documents for new accounts carry a second key, `#atproto_kem`, and getBlob of an unknown CID answers `BlobNotFound`.
 - **Reference sign-in.** The sign-in step sends `identifier`, which 0.4.600's sign-in API takes in place of `username`.
+- **Auth errors need no declaration.** Names from the auth layer, such as `BadJwtAudience`, `BadJwtSignature` and the space credential errors `BadSpaceSignature`, `BadSpaceAudience` and `InvalidCredential`, are no longer reported as undeclared. Any method that takes a service token or a space credential can answer them, and no lexicon lists them.
 - **Lexicons.** `@atproto/api` 0.32.11 and `@atproto/lexicon` 0.7.23, which include the `com.atproto.space.*`, `memberspace`, `managedspace` and `personalspace` lexicons and `com.atproto.server.reserveKemKey`.
 
 ### Fixed

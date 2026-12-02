@@ -22,6 +22,22 @@ export const GENERIC_ERRORS = new Set([
   'RateLimitExceeded',
 ])
 
+/**
+ * Error names from the auth layer: service auth tokens and space credentials. Any method that takes them may answer
+ * these, and no lexicon declares them.
+ */
+export const AUTH_ERRORS = new Set([
+  'BadJwt',
+  'BadJwtIss',
+  'BadJwtAudience',
+  'BadJwtLexiconMethod',
+  'BadJwtSignature',
+  'JwtExpired',
+  'InvalidCredential',
+  'BadSpaceSignature',
+  'BadSpaceAudience',
+])
+
 export type LexiconProblem = { kind: 'output' | 'error-name' | 'unknown-method'; detail: string }
 
 export function checkResponse(res: Response): LexiconProblem | undefined {
@@ -32,7 +48,7 @@ export function checkResponse(res: Response): LexiconProblem | undefined {
   if (res.status >= 400) {
     if (!res.error) return undefined
     const declared = (def.errors ?? []).map((e) => e.name)
-    if (GENERIC_ERRORS.has(res.error) || declared.includes(res.error)) return undefined
+    if (GENERIC_ERRORS.has(res.error) || AUTH_ERRORS.has(res.error) || declared.includes(res.error)) return undefined
     // INFO: a lexicon with no errors list usually lacks the name, where one with a list means the PDS chose another.
     const rest = declared.length ? `. Declared: ${declared.join(', ')}.` : ', which declares no error names.'
     return { kind: 'error-name', detail: `${res.error} is not declared by ${res.nsid}${rest}` }
