@@ -3,7 +3,7 @@
 
 services:
   candidate:
-    image: ${DITTO_CANDIDATE_IMAGE:-ghcr.io/bluesky-social/pds:0.4.5044@sha256:26ac2c219014bed23e68db7fd37df10766bf6733cb2269e457f9a57d2d5b1fbc}
+    image: ${DITTO_CANDIDATE_IMAGE:-ghcr.io/bluesky-social/pds:0.4.600@sha256:56a265473c54e76aa69902f73a6ec6eb44d90b49a40526a725bcf69ec3e22f93}
     init: true
     hostname: candidate.ditto.test
     networks: { default: { aliases: [candidate.ditto.test] } }

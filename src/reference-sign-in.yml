@@ -16,7 +16,7 @@ sign-in:
       headers: { sec-fetch-mode: navigate, sec-fetch-site: none, sec-fetch-dest: document }
     - post: /@atproto/oauth-provider/~api/sign-in
       headers: *api
-      json: { locale: en, username: '{account.handle}', password: '{account.password}', remember: true }
+      json: { locale: en, identifier: '{account.handle}', password: '{account.password}', remember: true }
     - post: /@atproto/oauth-provider/~api/consent
       when: accept
       headers: *api

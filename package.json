@@ -18,11 +18,12 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@atproto/api": "^0.32.9",
+    "@atproto/api": "^0.32.11",
     "@atproto/crypto": "^0.5.8",
     "@atproto/lex-cbor": "^0.1.11",
     "@atproto/lex-data": "^0.1.11",
-    "@atproto/lexicon": "^0.7.22",
-    "@atproto/repo": "^0.11.8"
+    "@atproto/lexicon": "^0.7.23",
+    "@atproto/repo": "^0.11.8",
+    "@atproto/space": "^0.1.0"
   }
 }
