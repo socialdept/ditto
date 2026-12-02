@@ -268,7 +268,7 @@ export class Context {
   }
 
   /** The DID's current state in the PLC directory. Not recorded: it is not a call to the PDS. */
-  async plcData(did: string): Promise<{ rotationKeys?: string[]; verificationMethods?: { atproto?: string }; alsoKnownAs?: string[]; services?: Record<string, { endpoint: string }> }> {
+  async plcData(did: string): Promise<{ rotationKeys?: string[]; verificationMethods?: { atproto?: string; atproto_kem?: string }; alsoKnownAs?: string[]; services?: Record<string, { endpoint: string }> }> {
     if (!this.target.plc) throw new ExpectationFailed(`${this.target.name} has no PLC directory configured.`)
     const res = await fetch(`${this.target.plc}/${did}/data`)
     if (!res.ok) throw new ExpectationFailed(`The PLC directory has no ${did} (${res.status}).`)

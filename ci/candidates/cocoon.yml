@@ -49,6 +49,8 @@ services:
       COCOON_SMTP_PASS: ditto
       COCOON_SMTP_EMAIL: candidate@ditto.test
       COCOON_SMTP_NAME: ditto candidate
+      # Read by builds with the spaces migration, ignored by older ones.
+      COCOON_SPACES_MIGRATION_JITTER_WINDOW: 0s
     depends_on:
       plc: { condition: service_started }
       mailpit: { condition: service_healthy }

@@ -70,8 +70,11 @@ async function copyBlobs(from: Context, to: Context, did: string, auth: { bearer
   } while (cursor)
 }
 
-/** Moves the account from one PDS to the other and checks the result on both and in the PLC directory. */
-async function migrate(from: Context, to: Context, name: string) {
+/**
+ * Moves the account from one PDS to the other and checks the result on both and in the PLC directory. With withoutKem,
+ * the PLC operation leaves out the new PDS's #atproto_kem key, as a tool that builds its own operation does.
+ */
+async function migrate(from: Context, to: Context, name: string, opts: { withoutKem?: boolean } = {}) {
   const old = await seeded(from, name)
   const oldAuth = { bearer: old.accessJwt }
   const { auth, password } = await create(from, to, old, name)
@@ -95,10 +98,12 @@ async function migrate(from: Context, to: Context, name: string) {
   const creds = to.ok(await to.query('com.atproto.identity.getRecommendedDidCredentials', { auth }))
   const userKey = (await Secp256k1Keypair.create()).did()
   const rotationKeys = [userKey, ...(creds.body.rotationKeys ?? [])]
-  const signed = from.ok(await from.procedure('com.atproto.identity.signPlcOperation', { auth: oldAuth, body: { token, ...creds.body, rotationKeys }, ignore: ['operation.rotationKeys[0]'] }))
+  const verificationMethods = opts.withoutKem ? { atproto: creds.body.verificationMethods?.atproto } : creds.body.verificationMethods
+  const signed = from.ok(await from.procedure('com.atproto.identity.signPlcOperation', { auth: oldAuth, body: { token, ...creds.body, verificationMethods, rotationKeys }, ignore: ['operation.rotationKeys[0]'] }))
   to.ok(await to.procedure('com.atproto.identity.submitPlcOperation', { auth, body: { operation: signed.body.operation }, ignore: ['operation.rotationKeys[0]'] }))
   const plc = await to.plcData(old.did)
   to.check(plc.rotationKeys?.[0] === userKey, "The PLC operation dropped the user's own rotation key or moved it out of first place.")
+  if (opts.withoutKem) to.check(plc.verificationMethods?.atproto_kem === undefined, `The PLC data names a KEM key before activation: ${plc.verificationMethods?.atproto_kem}.`)
 
   to.ok(await to.procedure('com.atproto.server.activateAccount', { auth }))
   from.ok(await from.procedure('com.atproto.server.deactivateAccount', { auth: oldAuth, body: {} }))
@@ -146,6 +151,26 @@ export default suite('migration.account', [
   happy('an account moves in from another PDS', async (t) => {
     await migrate(t.partner, t, 'movein')
   }, needs),
+
+  happy(
+    'an account that moves in without its KEM key gets it published once activated',
+    async (t) => {
+      const { moved } = await migrate(t.partner, t, 'nokem', { withoutKem: true })
+      // Before its start (a random time within a window, a day by default) the publisher publishes nothing.
+      const health = await t.http('GET', '/xrpc/_health', { quiet: true })
+      const publisher = health.body?.spacesMigration?.publisher
+      if (!['idle', 'running', 'backoff'].includes(publisher)) t.skip(`The spaces migration publisher is ${publisher ?? 'not reported'}, so it publishes nothing yet.`)
+      const creds = t.ok(await t.query('com.atproto.identity.getRecommendedDidCredentials', { label: 'getRecommendedDidCredentials after the move', auth: { bearer: moved.accessJwt } }))
+      const want = creds.body.verificationMethods?.atproto_kem
+      t.check(!!want, 'getRecommendedDidCredentials names no atproto_kem key.')
+      // An idle publisher looks for work once a minute.
+      const deadline = Date.now() + 90_000
+      let got: string | undefined
+      while (Date.now() < deadline && !(got = (await t.plcData(moved.did)).verificationMethods?.atproto_kem)) await Bun.sleep(1000)
+      t.check(got === want, got ? `The PLC data names ${got}, the PDS recommends ${want}.` : 'The KEM key was not published within 90 s.')
+    },
+    needs,
+  ),
 
   happy('an account moves out to another PDS', async (t) => {
     await migrate(t, t.partner, 'moveout')

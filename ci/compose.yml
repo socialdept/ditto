@@ -35,6 +35,8 @@ x-pds-env: &pds-env
   # Named, never called: the PDS stores preferences itself but refuses them without an AppView.
   PDS_BSKY_APP_VIEW_URL: https://appview.ditto.test
   PDS_BSKY_APP_VIEW_DID: did:web:appview.ditto.test
+  # The spaces migration starts at once, so a moved-in account's KEM key is published while the run waits.
+  PDS_SPACES_MIGRATION_JITTER_WINDOW_MS: '0'
 
 services:
   plc-db:

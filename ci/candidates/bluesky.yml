@@ -32,6 +32,7 @@ services:
       PDS_MODERATION_EMAIL_SMTP_URL: smtp://mailpit:1025
       PDS_EMAIL_FROM_ADDRESS: candidate@ditto.test
       PDS_MODERATION_EMAIL_ADDRESS: moderation@ditto.test
+      PDS_SPACES_MIGRATION_JITTER_WINDOW_MS: '0'
       # Named, never called: the PDS stores preferences itself but refuses them without an AppView.
       PDS_BSKY_APP_VIEW_URL: https://appview.ditto.test
       PDS_BSKY_APP_VIEW_DID: did:web:appview.ditto.test
