@@ -3,7 +3,8 @@
 // runs and scenarios never share one. Every XRPC call a stub receives is recorded, and a scenario sets what it answers.
 //
 // Control API, used by the harness:
-//   POST /_stubs                    { services } -> { id, did, url }. A service endpoint of "{url}" becomes the stub's URL.
+//   POST /_stubs                    { services } -> { id, did, url, signingKey }. A service endpoint of "{url}" becomes the
+//                                   stub's URL. signingKey is the hex secp256k1 key of the DID's #atproto method.
 //   PUT  /_stubs/:id/respond        { nsid, status?, body?, delayMs? } sets the answer to one method.
 //   PUT  /_stubs/:id/files          { [path]: json } serves files under the stub's URL.
 //   GET  /_stubs/:id/calls          -> { calls } every XRPC call received, oldest first.
@@ -33,12 +34,12 @@ async function control(req: Request, parts: string[]): Promise<Response> {
     const port = nextPort++
     const url = `http://${PUBLIC_HOST}:${port}`
     const resolved = Object.fromEntries(Object.entries(services).map(([k, s]) => [k, { ...s, endpoint: s.endpoint.replace('{url}', url) }]))
-    const { did } = await registerDid(PLC, resolved)
+    const { did, key } = await registerDid(PLC, resolved)
     const stub: Stub = { did, url, answers: new Map(), files: new Map(), calls: [] }
     stubs.set(id, stub)
     // A slow answer has to outlast the PDS's own timeouts, such as checkAccess's 10 seconds.
     Bun.serve({ port, idleTimeout: 60, fetch: (req) => serve(req, stub).catch(failed) })
-    return json({ id, did, url })
+    return json({ id, did, url, signingKey: Buffer.from(await key.export()).toString('hex') })
   }
   if (parts[0] === 'health') return json({ ok: true })
   const stub = stubs.get(parts[0] ?? '')

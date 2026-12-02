@@ -26,7 +26,7 @@ const base64url = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64url'
 
 export type StubServices = Record<string, { type: string; endpoint: string }>
 
-/** Creates and registers a did:plc whose services point at the stub. The key signs nothing else. */
+/** Creates and registers a did:plc whose services point at the stub. The key is the DID's rotation and #atproto key. */
 export async function registerDid(plc: string, services: StubServices): Promise<{ did: string; key: Secp256k1Keypair }> {
   const key = await Secp256k1Keypair.create({ exportable: true })
   const unsigned = {
