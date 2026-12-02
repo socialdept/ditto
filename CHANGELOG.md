@@ -17,6 +17,7 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 - **Lexicons.** `@atproto/api` 0.32.11 and `@atproto/lexicon` 0.7.23, which include the `com.atproto.space.*`, `memberspace`, `managedspace` and `personalspace` lexicons and `com.atproto.server.reserveKemKey`.
 
 ### Fixed
+- **Account names over 8 characters no longer collide.** A handle keeps only 8 characters of the name, so two names that started with the same 8 got the same handle. A longer name now keeps its first 5 and 3 from a hash of the whole name. Names of 8 or fewer are unchanged.
 - **Made-up methods under `com.example.`** are no longer reported as missing from the lexicons.
 - **Keys in DID documents are compared by position.** Each PDS makes its own keys, so `publicKeyMultibase` values are numbered like DIDs and CIDs and no longer show as differences.
 

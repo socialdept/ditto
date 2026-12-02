@@ -50,6 +50,17 @@ export const slug = (title: string) =>
 
 export class ExpectationFailed extends Error {}
 
+/**
+ * A handle's name part, at most 8 characters. A longer name keeps its first 5 and 3 from a hash of the whole name, so
+ * names that share their first 8 characters still get handles of their own.
+ */
+export function shortName(name: string): string {
+  if (name.length <= 8) return name
+  let h = 2166136261
+  for (const ch of name) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0
+  return name.slice(0, 5) + h.toString(36).slice(-3).padStart(3, '0')
+}
+
 /** A stub service a scenario started with `t.stub()`: what it answers, and what it was sent. */
 export class Stub {
   readonly id: string
@@ -140,7 +151,7 @@ export class Context {
     // Every target's run shares the partner, so a partner's names also carry a short code for the target they belong to.
     // Two characters, since the reference PDS refuses a first label over 18.
     const owner = this.owner ? ownerSuffix(this.owner.target.name) : ''
-    return `${name.slice(0, 8)}${this.tag}${owner}.${this.target.handleDomain}`.toLowerCase()
+    return `${shortName(name)}${this.tag}${owner}.${this.target.handleDomain}`.toLowerCase()
   }
 
   email(name: string) {
