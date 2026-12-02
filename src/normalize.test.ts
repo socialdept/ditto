@@ -47,3 +47,11 @@ test('ignored paths are not compared', () => {
 test('a candidate that stops early fails', () => {
   expect(compare([entry({}), entry({ label: 'second' })], [entry({})])[0]).toMatchObject({ severity: 'fail', label: 'second' })
 })
+
+test('the keys in a DID document are numbered in order, since each PDS makes its own', () => {
+  const doc = (a: string, b: string) => ({ verificationMethod: [{ id: '#atproto', publicKeyMultibase: a }, { id: '#atproto_kem', publicKeyMultibase: b }] })
+  const ref = new Normalizer({}).value(doc('zQ3shAAA', 'zDnaeBBB'))
+  const candidate = new Normalizer({}).value(doc('zQ3shCCC', 'zDnaeDDD'))
+  expect(candidate).toEqual(ref)
+  expect(JSON.stringify(ref)).toContain('<key:2>')
+})
