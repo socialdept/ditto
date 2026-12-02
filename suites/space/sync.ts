@@ -53,7 +53,7 @@ const replay = (ops: { collection: string; rkey: string; cid?: string; prev?: st
   into.applyOps(ops.map((op) => ({ collection: op.collection as never, rkey: op.rkey as never, cid: op.cid ? parseCid(op.cid) : null, prev: op.prev ? parseCid(op.prev) : null })))
 
 
-async function createSpace(t: Context, authority: Session, members: Session[] = [], label = 'createSpace'): Promise<string> {
+async function createSpace(t: Context, authority: Session, members: { did: string }[] = [], label = 'createSpace'): Promise<string> {
   const res = t.ok(await t.procedure('com.atproto.space.createSpace', { label, auth: auth(authority), body: { spaceType: SPACE_TYPE, policy: { $type: 'com.atproto.memberspace.policy' } } }))
   const space = res.body.space as string
   if (members.length) {
@@ -523,75 +523,90 @@ export default suite('space.sync', [
     stubs,
   ),
 
-  // notifyRepoUpdate: a writer's PDS telling the space's PDS about a new commit, with service auth from the writer.
+  // notifyRepoUpdate: a writer's PDS telling the space's PDS about a new commit. Each case runs twice: with a token
+  // the writer's PDS issues through getServiceAuth, and with one ditto signs as a stub DID with its #atproto key.
 
-  happy('notifyRepoUpdate ignores a revision the space already has, or an older one', async (t) => {
+  ...both('happy', 'notifyRepoUpdate ignores a revision the space already has, or an older one', async (t, writerNamed) => {
     const authority = await t.createAccount('synotold')
-    const writer = await t.createAccount('synotoldw')
+    const writer = await writerNamed('synotoldw')
     const space = await createSpace(t, authority, [writer])
-    await write(t, writer, space, 'one')
-    const older = t.ok(await t.query('com.atproto.space.getLatestCommit', { label: 'getLatestCommit after one write', auth: auth(writer), query: { space, repo: writer.did } })).body?.commit?.rev
-    await write(t, writer, space, 'two')
-    const current = t.ok(await t.query('com.atproto.space.getLatestCommit', { label: 'getLatestCommit after two writes', auth: auth(writer), query: { space, repo: writer.did } })).body?.commit?.rev
+    const older = tidAt(-60_000)
+    const current = tidAt()
+    t.ok(await writer.notify(t, authority, { space, repoRev: current }, 'notifyRepoUpdate with the current revision'))
     const cred = await SpaceCredential.authorize(t, space, authority)
     const headers = await cred!.headers(authority.did)
     const before = JSON.stringify(entries(t.ok(await listWriters(t, space, headers, {}, 'listWriters before')).body))
-    for (const [label, repoRev] of [['the older revision', older], ['the current revision', current]]) {
-      t.ok(await notifyRepoUpdate(t, writer, authority, { space, repoRev, data: new Uint8Array(32) }, `notifyRepoUpdate with ${label}`))
+    t.check(before.includes(writer.did), `listWriters does not list the writer: ${before}.`)
+    for (const [label, repoRev] of [['the older revision', older], ['the current revision again', current]]) {
+      t.ok(await writer.notify(t, authority, { space, repoRev, data: new Uint8Array(32) }, `notifyRepoUpdate with ${label}`))
     }
     const after = JSON.stringify(entries(t.ok(await listWriters(t, space, headers, {}, 'listWriters after')).body))
     t.check(after === before, `listWriters changed from ${before} to ${after}.`)
   }),
 
-  happy('notifyRepoUpdate admits a non-member when writes are public, and allows a minute of clock skew', async (t) => {
+  ...both('happy', 'notifyRepoUpdate admits a non-member when writes are public, and allows a minute of clock skew', async (t, writerNamed) => {
     const authority = await t.createAccount('synotpub')
-    const writer = await t.createAccount('synotpubw')
-    const space = (t.ok(await t.procedure('com.atproto.space.createSpace', { auth: auth(authority), body: { spaceType: SPACE_TYPE, policy: { $type: 'com.atproto.memberspace.policy', publicWrite: true } } }))).body.space as string
-    t.ok(await notifyRepoUpdate(t, writer, authority, { space, repoRev: tidAt(60_000) }))
+    const writer = await writerNamed('synotpubw')
+    const space = t.ok(await t.procedure('com.atproto.space.createSpace', { auth: auth(authority), body: { spaceType: SPACE_TYPE, policy: { $type: 'com.atproto.memberspace.policy', publicWrite: true } } })).body.space as string
+    t.ok(await writer.notify(t, authority, { space, repoRev: tidAt(60_000) }))
     const cred = await SpaceCredential.authorize(t, space, authority)
     const repos = entries(t.ok(await listWriters(t, space, await cred!.headers(authority.did))).body).map((r) => r.repo)
     t.check(repos.join() === writer.did, `listWriters listed ${repos.join()}.`)
   }),
 
-  sad('notifyRepoUpdate refuses a revision too far in the future', async (t) => {
+  ...both('sad', 'notifyRepoUpdate refuses a revision too far in the future', async (t, writerNamed) => {
     const authority = await t.createAccount('synotfut')
-    const writer = await t.createAccount('synotfutw')
+    const writer = await writerNamed('synotfutw')
     const space = await createSpace(t, authority, [writer])
-    t.fails(await notifyRepoUpdate(t, writer, authority, { space, repoRev: tidAt(10 * 60_000) }), 400, 'FutureRev')
+    t.fails(await writer.notify(t, authority, { space, repoRev: tidAt(10 * 60_000) }), 400, 'FutureRev')
   }),
 
-  sad('notifyRepoUpdate refuses a token from another repo than the one named', async (t) => {
+  ...both('sad', 'notifyRepoUpdate refuses a token from another repo than the one named', async (t, writerNamed) => {
     const authority = await t.createAccount('synotspf')
-    const writer = await t.createAccount('synotspfw')
+    const writer = await writerNamed('synotspfw')
     const other = await t.createAccount('synotspfo')
     const space = await createSpace(t, authority, [writer, other])
-    t.fails(await notifyRepoUpdate(t, writer, authority, { space, repo: other.did }), 403, 'Forbidden')
+    t.fails(await writer.notify(t, authority, { space, repo: other.did }), 403, 'Forbidden')
   }),
 
-  sad('notifyRepoUpdate refuses a token addressed to another space host', async (t) => {
+  ...both('sad', 'notifyRepoUpdate refuses a token addressed to another space host', async (t, writerNamed) => {
     const authority = await t.createAccount('synotaud')
-    const writer = await t.createAccount('synotaudw')
+    const writer = await writerNamed('synotaudw')
+    const other = await t.createAccount('synotaudo')
     const space = await createSpace(t, authority, [writer])
-    t.fails(await notifyRepoUpdate(t, writer, authority, { space }, 'notifyRepoUpdate', spaceHostAud(writer.did as Did)), 403, 'Forbidden')
+    t.fails(await writer.notify(t, authority, { space }, 'notifyRepoUpdate', spaceHostAud(other.did as Did)), 403, 'Forbidden')
   }),
 
-  sad('notifyRepoUpdate refuses a non-member and a member without write access', async (t) => {
+  ...both('sad', 'notifyRepoUpdate refuses a non-member and a member without write access', async (t, writerNamed) => {
     const authority = await t.createAccount('synotmem')
-    const stranger = await t.createAccount('synotmems')
-    const reader = await t.createAccount('synotmemr')
+    const stranger = await writerNamed('synotmems')
+    const reader = await writerNamed('synotmemr')
     const space = await createSpace(t, authority)
     t.ok(await t.procedure('com.atproto.memberspace.putMembers', { auth: auth(authority), body: { space, members: [{ did: reader.did, read: true, write: false }] } }))
-    t.fails(await notifyRepoUpdate(t, stranger, authority, { space }, 'notifyRepoUpdate from a non-member'), 403, 'Forbidden')
-    t.fails(await notifyRepoUpdate(t, reader, authority, { space }, 'notifyRepoUpdate from a member who may only read'), 403, 'Forbidden')
+    t.fails(await stranger.notify(t, authority, { space }, 'notifyRepoUpdate from a non-member'), 403, 'Forbidden')
+    t.fails(await reader.notify(t, authority, { space }, 'notifyRepoUpdate from a member who may only read'), 403, 'Forbidden')
   }),
 
-  sad('notifyRepoUpdate answers SpaceNotFound for a deleted space', async (t) => {
+  ...both('sad', 'notifyRepoUpdate answers SpaceNotFound for a deleted space', async (t, writerNamed) => {
     const authority = await t.createAccount('synotdel')
-    const writer = await t.createAccount('synotdelw')
+    const writer = await writerNamed('synotdelw')
     const space = await createSpace(t, authority, [writer])
     t.ok(await t.procedure('com.atproto.space.deleteSpace', { auth: auth(authority), body: { space } }))
-    t.fails(await notifyRepoUpdate(t, writer, authority, { space }), 400, 'SpaceNotFound')
+    t.fails(await writer.notify(t, authority, { space }), 400, 'SpaceNotFound')
   }),
+
+  sad(
+    "notifyRepoUpdate refuses a token not signed by the writer's key",
+    async (t) => {
+      const authority = await t.createAccount('synotsig')
+      const writer = await t.stub()
+      const impostor = await t.stub()
+      const space = await createSpace(t, authority, [writer])
+      const token = await writer.serviceAuth(spaceHostAud(authority.did as Did), NOTIFY, { signingKey: impostor.signingKey })
+      t.fails(await sendUpdate(t, writer.did, token, { space }, 'notifyRepoUpdate with a forged token'), 401, 'BadJwtSignature')
+    },
+    stubs,
+  ),
 ])
 
 /** The setup accounts and space, with a stub syncer registered through the reader's credential. */
@@ -611,13 +626,50 @@ async function setupEmpty(t: Context, name: string) {
   return { authority, writer, reader, space }
 }
 
-/**
- * Sends notifyRepoUpdate to the space's PDS as `writer`'s PDS would, with a service token the writer's PDS issues for
- * the space host.
- */
-async function notifyRepoUpdate(t: Context, writer: Session, authority: Session, update: { space: string; repo?: string; repoRev?: string; data?: Uint8Array }, label = 'notifyRepoUpdate', aud = spaceHostAud(authority.did as Did)) {
-  const lxm = 'com.atproto.space.notifyRepoUpdate'
-  const token = t.ok(await t.query('com.atproto.server.getServiceAuth', { label: `getServiceAuth for ${label}`, auth: auth(writer), query: { aud, lxm } })).body?.token
-  const body = lexToJson({ repo: writer.did, repoRev: tidAt(), data: new LtHash().digest(), ...update } as never)
-  return t.procedure(lxm, { label, auth: { bearer: token }, body })
+type Update = { space: string; repo?: string; repoRev?: string; data?: Uint8Array }
+
+/** A repo that tells a space's PDS about its commits, by whichever way it gets a service token. */
+type Writer = {
+  did: string
+  notify(t: Context, authority: Session, update: Update, label?: string, aud?: string): Promise<Awaited<ReturnType<Context['procedure']>>>
+}
+
+/** Sends notifyRepoUpdate to the space's PDS with `token`, for a writer's latest commit. */
+function sendUpdate(t: Context, did: string, token: string | undefined, update: Update, label: string) {
+  const body = lexToJson({ repo: did, repoRev: tidAt(), data: new LtHash().digest(), ...update } as never)
+  return t.procedure('com.atproto.space.notifyRepoUpdate', { label, auth: { bearer: token ?? '' }, body })
+}
+
+const NOTIFY = 'com.atproto.space.notifyRepoUpdate'
+
+/** An account, whose PDS issues its service tokens through getServiceAuth. */
+async function accountWriter(t: Context, name: string): Promise<Writer> {
+  const session = await t.createAccount(name)
+  return {
+    did: session.did,
+    async notify(t, authority, update, label = 'notifyRepoUpdate', aud = spaceHostAud(authority.did as Did)) {
+      const token = t.ok(await t.query('com.atproto.server.getServiceAuth', { label: `getServiceAuth for ${label}`, auth: auth(session), query: { aud, lxm: NOTIFY } })).body?.token
+      return sendUpdate(t, session.did, token, update, label)
+    },
+  }
+}
+
+/** A stub DID, whose service tokens ditto signs with the DID's #atproto key. */
+async function keyWriter(t: Context): Promise<Writer> {
+  const stub = await t.stub()
+  return {
+    did: stub.did,
+    async notify(t, authority, update, label = 'notifyRepoUpdate', aud = spaceHostAud(authority.did as Did)) {
+      return sendUpdate(t, stub.did, await stub.serviceAuth(aud, NOTIFY), update, label)
+    },
+  }
+}
+
+/** One scenario per way a writer gets its service token. */
+function both(kind: 'happy' | 'sad', title: string, run: (t: Context, writerNamed: (name: string) => Promise<Writer>) => Promise<void>) {
+  const make = kind === 'happy' ? happy : sad
+  return [
+    make(`${title}, with a token from the writer's PDS`, (t) => run(t, (name) => accountWriter(t, name))),
+    make(`${title}, with a token signed by the writer's key`, (t) => run(t, () => keyWriter(t)), stubs),
+  ]
 }

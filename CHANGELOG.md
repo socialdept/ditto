@@ -8,7 +8,8 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 - **Stub services.** `ditto ci` starts a stubs service beside the PDSes, and `t.stub()` gives a scenario a service with its own `did:plc` that records every call and answers what the scenario sets. Scenarios that need one are marked `needs: ['stubs']`.
 - **`ditto ci --env KEY=VALUE`.** Sets environment variables on the candidate, for a fork's own settings, without a candidate file of its own.
 - **`space.access` suite.** Who gets a space credential under each policy, with a stub as the managing app of a managed space and another as a client app signing attestations.
-- **`space.sync` suite.** Reading a space with a space credential, the writer set, MACs over commits and records, the oplog and getRepo archives, notify registrations to a stub syncer, and notifyRepoUpdate.
+- **`space.sync` suite.** Reading a space with a space credential, the writer set, MACs over commits and records, the oplog and getRepo archives, notify registrations to a stub syncer, and notifyRepoUpdate, each case both with a token from getServiceAuth and with one signed by the writer's key.
+- **Stub signing keys.** A stub's DID now has an `#atproto` key that scenarios can sign with, through `stub.serviceAuth(aud, lxm)`.
 - **`space.manage` suite.** Creating, reading, changing and deleting permissioned spaces, their policies and their members.
 - **`space.records` suite.** Records in permissioned spaces, the 0.4.600 beta: every write method, the refusals the reference gives, validation and listing.
 - **`proxy.service` suite.** `atproto-proxy` calls to a stub: the request and its service auth token, the service's errors, and refused headers.
