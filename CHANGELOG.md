@@ -7,6 +7,7 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 ### Added
 - **Stub services.** `ditto ci` starts a stubs service beside the PDSes, and `t.stub()` gives a scenario a service with its own `did:plc` that records every call and answers what the scenario sets. Scenarios that need one are marked `needs: ['stubs']`.
 - **`ditto ci --env KEY=VALUE`.** Sets environment variables on the candidate, for a fork's own settings, without a candidate file of its own.
+- **`space.records` suite.** Records in permissioned spaces, the 0.4.600 beta: every write method, the refusals the reference gives, validation and listing.
 - **`proxy.service` suite.** `atproto-proxy` calls to a stub: the request and its service auth token, the service's errors, and refused headers.
 
 ### Changed
