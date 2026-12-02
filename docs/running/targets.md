@@ -16,6 +16,7 @@ Every target except the partner is judged against the spec. `compare` names a ta
 | `adminPassword` | For the admin scenarios. Without it they are skipped. |
 | `plc` | The PLC directory, needed by the identity, sync and migration checks. |
 | `mail` | The API base URL of the mail catcher it sends to. Without it, the scenarios that read an emailed code are skipped. |
+| `stubs` | The stub service's control address, for scenarios marked `needs: ['stubs']`. `ditto ci` sets it. Its stubs answer at `stubs.ditto.test`, so a PDS outside that network cannot reach them. |
 | `mailKind` | Which kind of mail catcher that is: `mailpit` (the default), `mailhog`, or `atmosfera`. |
 | `implementation` | `bluesky` for the Bluesky PDS. ditto then signs in through its OAuth pages and applies its known results, from [`ci/bluesky.ditto.yml`](../../ci/bluesky.ditto.yml), unless `expectations` names another file. |
 | `expectations` | The target's [.ditto.yml](../expectations/ditto-yml.md), as a path relative to the targets file. |

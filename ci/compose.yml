@@ -60,6 +60,22 @@ services:
     image: axllent/mailpit:v1.33.1
     environment: { MP_SMTP_AUTH_ACCEPT_ANY: '1', MP_SMTP_AUTH_ALLOW_INSECURE: '1', MP_MAX_MESSAGES: '5000' }
 
+  # Stand-ins for the services a PDS calls out to (src/stubs/server.ts), each with its own did:plc on the PLC above.
+  stubs:
+    image: oven/bun:1.3.14-alpine
+    init: true
+    working_dir: /ditto
+    volumes: ['${DITTO_ROOT:?}:/ditto:ro']
+    command: [bun, src/stubs/server.ts]
+    hostname: stubs.ditto.test
+    networks: { default: { aliases: [stubs.ditto.test] } }
+    environment: { PORT: '8080', PLC_URL: 'http://plc:2582', STUBS_HOST: stubs.ditto.test }
+    depends_on:
+      plc: { condition: service_started }
+    healthcheck:
+      <<: *health
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/_stubs/health]
+
   ref:
     <<: *pds
     profiles: [compare]

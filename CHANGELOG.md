@@ -4,12 +4,18 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 
 ## Version 0.2.6
 
+### Added
+- **Stub services.** `ditto ci` starts a stubs service beside the PDSes, and `t.stub()` gives a scenario a service with its own `did:plc` that records every call and answers what the scenario sets. Scenarios that need one are marked `needs: ['stubs']`.
+- **`ditto ci --env KEY=VALUE`.** Sets environment variables on the candidate, for a fork's own settings, without a candidate file of its own.
+- **`proxy.service` suite.** `atproto-proxy` calls to a stub: the request and its service auth token, the service's errors, and refused headers.
+
 ### Changed
 - **Reference PDS 0.4.600.** The reference, the partner and the built-in Bluesky candidate run `ghcr.io/bluesky-social/pds:0.4.600` (`@atproto/pds` 0.6.0), which adds permissioned spaces. Its DID documents for new accounts carry a second key, `#atproto_kem`, and getBlob of an unknown CID answers `BlobNotFound`.
 - **Reference sign-in.** The sign-in step sends `identifier`, which 0.4.600's sign-in API takes in place of `username`.
 - **Lexicons.** `@atproto/api` 0.32.11 and `@atproto/lexicon` 0.7.23, which include the `com.atproto.space.*`, `memberspace`, `managedspace` and `personalspace` lexicons and `com.atproto.server.reserveKemKey`.
 
 ### Fixed
+- **Made-up methods under `com.example.`** are no longer reported as missing from the lexicons.
 - **Keys in DID documents are compared by position.** Each PDS makes its own keys, so `publicKeyMultibase` values are numbered like DIDs and CIDs and no longer show as differences.
 
 ## Version 0.2.5

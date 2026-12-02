@@ -4,7 +4,9 @@
 
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { existsSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
 import { docker, fromContainer } from './docker.ts'
 import { IMPLEMENTATIONS, type Implementation, type Target, type TargetsFile } from './targets.ts'
 
@@ -20,6 +22,8 @@ export type Network = {
   env: Record<string, string>
   /** Whether the network has a Bluesky PDS to compare with. */
   compare: boolean
+  /** A compose file setting --env values on the candidate, when there are any. */
+  override?: string
 }
 
 /** A built-in candidate's name, such as cocoon, or the path of a compose file. */
@@ -36,7 +40,7 @@ const secret = () => hex(crypto.getRandomValues(new Uint8Array(16)))
 const rotationKey = async () => hex(await (await Secp256k1Keypair.create({ exportable: true })).export())
 
 async function compose(net: Network, args: string[], quiet = true) {
-  const proc = Bun.spawn(['docker', 'compose', '-p', net.project, '-f', BASE, '-f', net.file, ...(net.compare ? ['--profile', 'compare'] : []), ...args], {
+  const proc = Bun.spawn(['docker', 'compose', '-p', net.project, '-f', BASE, '-f', net.file, ...(net.override ? ['-f', net.override] : []), ...(net.compare ? ['--profile', 'compare'] : []), ...args], {
     env: { ...process.env, ...net.env },
     stdout: quiet ? 'pipe' : 'inherit',
     stderr: quiet ? 'pipe' : 'inherit',
@@ -49,9 +53,11 @@ async function compose(net: Network, args: string[], quiet = true) {
 export const COMPARABLE = ['bluesky']
 
 /** Starts the network and waits until every service is healthy. With compare, it adds a Bluesky PDS to compare with. */
-export async function up(file: string, image?: string, compare = false): Promise<Network> {
+export async function up(file: string, image?: string, compare = false, candidateEnv: Record<string, string> = {}): Promise<Network> {
   const project = `ditto-ci-${secret().slice(0, 8)}`
   const env: Record<string, string> = {
+    // The stubs service runs the repo's own code, mounted like the run's container.
+    DITTO_ROOT: resolve(import.meta.dir, '..'),
     DITTO_ADMIN_PASSWORD: secret(),
     DITTO_REF_JWT_SECRET: secret(),
     DITTO_PARTNER_JWT_SECRET: secret(),
@@ -61,7 +67,12 @@ export async function up(file: string, image?: string, compare = false): Promise
     // DITTO_DEFAULT_IMAGE tells a candidate file its own default image runs, for settings only that image needs.
     ...(image ? { DITTO_CANDIDATE_IMAGE: image } : { DITTO_DEFAULT_IMAGE: '1' }),
   }
-  const net = { project, network: `${project}_default`, file, env, compare }
+  const net: Network = { project, network: `${project}_default`, file, env, compare }
+  if (Object.keys(candidateEnv).length) {
+    // JSON strings are YAML strings, so values need no further quoting.
+    net.override = join(await mkdtemp(join(tmpdir(), 'ditto-')), 'candidate-env.yml')
+    await Bun.write(net.override, `services:\n  candidate:\n    environment:\n${Object.entries(candidateEnv).map(([k, v]) => `      ${JSON.stringify(k)}: ${JSON.stringify(v)}\n`).join('')}`)
+  }
   console.log(`Starting ${project}: ${basename(file, '.yml')}, ${compare ? 'a Bluesky PDS to compare with, ' : ''}a partner, PLC and Mailpit`)
   const res = await compose(net, ['up', '-d', '--wait', '--wait-timeout', String(WAIT_SECONDS)])
   if (res.code !== 0) {
@@ -80,7 +91,7 @@ export async function targets(net: Network): Promise<TargetsFile> {
   const name = labels['ditto.name'] || basename(net.file).replace(/\.ya?ml$/, '')
   const implementation = labels['ditto.implementation'] as Implementation | undefined
   if (implementation && !IMPLEMENTATIONS.includes(implementation)) throw new Error(`${net.file} gives the candidate ditto.implementation "${implementation}". Use ${IMPLEMENTATIONS.join(', ')}.`)
-  const common = { adminPassword: net.env.DITTO_ADMIN_PASSWORD, plc: 'http://plc:2582', mail: 'http://mailpit:8025', mailKind: 'mailpit' as const }
+  const common = { adminPassword: net.env.DITTO_ADMIN_PASSWORD, plc: 'http://plc:2582', mail: 'http://mailpit:8025', mailKind: 'mailpit' as const, stubs: 'http://stubs:8080' }
   const bluesky = (name: string, service: string): Target => ({ name, implementation: 'bluesky', url: `http://${service}:3000`, handleDomain: `${service}.ditto.test`, publicHost: `${service}.ditto.test`, ...common })
   return {
     ...(net.compare ? { compare: 'bluesky' } : {}),
@@ -118,4 +129,5 @@ export async function logs(net: Network, path: string) {
 /** Stops the network and removes its containers, volumes and network. */
 export async function down(net: Network) {
   await compose(net, ['down', '-v', '--remove-orphans', '--timeout', '5'])
+  if (net.override) await rm(dirname(net.override), { recursive: true, force: true })
 }
