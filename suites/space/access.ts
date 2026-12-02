@@ -1,4 +1,6 @@
 import { P256Keypair } from '@atproto/crypto'
+import { spaceHostAud } from '@atproto/space'
+import { ClientApp } from '../../src/client-app.ts'
 import { happy, sad, suite, type Context, type Stub } from '../../src/scenario.ts'
 
 // Who gets a space credential (com.atproto.space.authorizeSpaceSync, the 0.4.600 beta). A member asks their own PDS
@@ -19,6 +21,9 @@ async function createSpace(t: Context, authority: Session, policy: unknown, labe
   const res = t.ok(await t.procedure('com.atproto.space.createSpace', { label, auth: auth(authority), body: { spaceType: SPACE_TYPE, policy } }))
   return res.body.space as string
 }
+
+/** The audience a client attestation names: the space host, which is the authority's PDS service. */
+const hostAud = (did: string) => spaceHostAud(did as `did:${string}:${string}`)
 
 const memberspace = (opts: Record<string, unknown> = {}) => ({ $type: 'com.atproto.memberspace.policy', ...opts })
 
@@ -110,6 +115,82 @@ export default suite('space.access', [
     t.fails(await authorize(t, space, other, {}, 'authorizeSpaceSync for another account'), 400, 'SpaceNotFound')
     t.fails(await authorize(t, space, undefined, {}, 'authorizeSpaceSync without a token'), 400, 'SpaceNotFound')
   }),
+
+  happy(
+    'an allow-listed app with a valid client attestation gets a credential, with or without a delegation token',
+    async (t) => {
+      const authority = await t.createAccount('spaatt')
+      const other = await t.createAccount('spaatto')
+      const app = await ClientApp.start(t)
+      const space = await createSpace(t, authority, memberspace({ publicRead: true, allowedApps: [app.clientId] }))
+      const aud = hostAud(authority.did)
+      granted(t, await authorize(t, space, other, { clientAttestation: await app.attest(aud) }, 'authorizeSpaceSync with a token'))
+      granted(t, await authorize(t, space, undefined, { clientAttestation: await app.attest(aud) }, 'authorizeSpaceSync without a token'))
+    },
+    needs,
+  ),
+
+  sad(
+    'a client attestation not signed by the app\'s published key is refused',
+    async (t) => {
+      const authority = await t.createAccount('spaforge')
+      const app = await ClientApp.start(t)
+      const space = await createSpace(t, authority, memberspace({ publicRead: true, allowedApps: [app.clientId] }))
+      t.fails(await authorize(t, space, undefined, { clientAttestation: await app.attest(hostAud(authority.did), { forged: true }) }), 400, 'InvalidClientAttestation')
+    },
+    needs,
+  ),
+
+  sad(
+    'a client attestation addressed to another space host is refused',
+    async (t) => {
+      const authority = await t.createAccount('spaaud')
+      const other = await t.createAccount('spaaudo')
+      const app = await ClientApp.start(t)
+      const space = await createSpace(t, authority, memberspace({ publicRead: true, allowedApps: [app.clientId] }))
+      t.fails(await authorize(t, space, undefined, { clientAttestation: await app.attest(hostAud(other.did)) }), 400, 'InvalidClientAttestation')
+    },
+    needs,
+  ),
+
+  sad(
+    'a client attestation is refused the second time it is used',
+    async (t) => {
+      const authority = await t.createAccount('spareplay')
+      const app = await ClientApp.start(t)
+      const space = await createSpace(t, authority, memberspace({ publicRead: true, allowedApps: [app.clientId] }))
+      const attestation = await app.attest(hostAud(authority.did))
+      granted(t, await authorize(t, space, undefined, { clientAttestation: attestation }, 'authorizeSpaceSync'))
+      t.fails(await authorize(t, space, undefined, { clientAttestation: attestation }, 'authorizeSpaceSync with the same attestation'), 400, 'InvalidClientAttestation')
+    },
+    needs,
+  ),
+
+  sad(
+    'an app that is not on the allow-list is refused',
+    async (t) => {
+      const authority = await t.createAccount('spanotlst')
+      const listed = await ClientApp.start(t)
+      const unlisted = await ClientApp.start(t)
+      const space = await createSpace(t, authority, memberspace({ publicRead: true, allowedApps: [listed.clientId] }))
+      t.fails(await authorize(t, space, undefined, { clientAttestation: await unlisted.attest(hostAud(authority.did)) }), 400, 'AppNotAuthorized')
+    },
+    needs,
+  ),
+
+  happy(
+    'a managedspace tells the managing app which client is asking',
+    async (t) => {
+      const authority = await t.createAccount('spamgdcl')
+      const other = await t.createAccount('spamgdclo')
+      const client = await ClientApp.start(t)
+      const { app, space } = await managed(t, authority, { body: { read: true, write: true } })
+      granted(t, await authorize(t, space, other, { clientAttestation: await client.attest(hostAud(authority.did)) }))
+      const asked = await questions(app)
+      t.check(asked.length === 1 && asked[0]?.repo === other.did && asked[0]?.clientId === client.clientId, `The managing app was asked ${JSON.stringify(asked)}.`)
+    },
+    needs,
+  ),
 
   happy(
     'a managedspace asks the managing app, with service auth from the authority',
