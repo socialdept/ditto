@@ -21,6 +21,7 @@ import { framesFor } from '../../src/firehose.ts'
 import { verifyRepo } from '../../src/verify.ts'
 
 const needs = { needs: ['plc' as const, 'mail' as const, 'partner' as const] }
+const stubs = { needs: ['stubs' as const] }
 const NOTE = 'com.example.ditto.note'
 const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0))
 const PREFS = [{ $type: 'app.bsky.actor.defs#adultContentPref', enabled: false }]
@@ -419,6 +420,58 @@ export default suite('migration.account', [
       t.check(res.status === 400 || res.status === 401 || res.status === 403, `Expected a refusal, got ${res.status}.`)
     },
     needs,
+  ),
+
+  // The same createAccount checks for a DID whose key ditto holds, signing the token itself as a self-hosted DID or a
+  // PDS that is not the reference would.
+
+  happy(
+    "createAccount with an existing DID takes a token signed by the DID's key, and leaves the account deactivated",
+    async (t) => {
+      const did = await t.stub()
+      const server = t.ok(await t.query('com.atproto.server.describeServer'))
+      const token = await did.serviceAuth(server.body.did, 'com.atproto.server.createAccount')
+      const res = t.ok(await t.procedure('com.atproto.server.createAccount', { auth: { bearer: token }, body: { did: did.did, handle: t.handle('ownkey'), email: t.email('ownkey'), password: t.password('ownkey') } }))
+      t.check(res.body?.did === did.did, `createAccount made ${res.body?.did}, not ${did.did}.`)
+      const status = t.ok(await t.query('com.atproto.server.checkAccountStatus', { auth: { bearer: res.body.accessJwt } }))
+      t.check(status.body?.activated === false, 'The account moving in is already active.')
+    },
+    stubs,
+  ),
+
+  sad(
+    "createAccount with an existing DID refuses a token signed by another key",
+    async (t) => {
+      const did = await t.stub()
+      const impostor = await t.stub()
+      const server = t.ok(await t.query('com.atproto.server.describeServer'))
+      const token = await did.serviceAuth(server.body.did, 'com.atproto.server.createAccount', { signingKey: impostor.signingKey })
+      t.fails(await t.procedure('com.atproto.server.createAccount', { auth: { bearer: token }, body: { did: did.did, handle: t.handle('forgedkey'), email: t.email('forgedkey'), password: t.password('forgedkey') } }), 401, 'BadJwtSignature')
+    },
+    stubs,
+  ),
+
+  sad(
+    "createAccount with an existing DID refuses a token for another method, signed by the DID's key",
+    async (t) => {
+      const did = await t.stub()
+      const server = t.ok(await t.query('com.atproto.server.describeServer'))
+      const token = await did.serviceAuth(server.body.did, 'com.atproto.repo.createRecord')
+      const res = await t.procedure('com.atproto.server.createAccount', { auth: { bearer: token }, body: { did: did.did, handle: t.handle('ownlxm'), email: t.email('ownlxm'), password: t.password('ownlxm') } })
+      t.check(res.status === 400 || res.status === 401 || res.status === 403, `Expected a refusal, got ${res.status}.`)
+    },
+    stubs,
+  ),
+
+  sad(
+    "createAccount with an existing DID refuses a token for another service, signed by the DID's key",
+    async (t) => {
+      const did = await t.stub()
+      const token = await did.serviceAuth('did:web:elsewhere.ditto.test', 'com.atproto.server.createAccount')
+      const res = await t.procedure('com.atproto.server.createAccount', { auth: { bearer: token }, body: { did: did.did, handle: t.handle('ownaud'), email: t.email('ownaud'), password: t.password('ownaud') } })
+      t.check(res.status === 400 || res.status === 401 || res.status === 403, `Expected a refusal, got ${res.status}.`)
+    },
+    stubs,
   ),
 
   sad(
