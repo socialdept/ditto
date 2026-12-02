@@ -7,6 +7,7 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 ### Added
 - **Stub services.** `ditto ci` starts a stubs service beside the PDSes, and `t.stub()` gives a scenario a service with its own `did:plc` that records every call and answers what the scenario sets. Scenarios that need one are marked `needs: ['stubs']`.
 - **`ditto ci --env KEY=VALUE`.** Sets environment variables on the candidate, for a fork's own settings, without a candidate file of its own.
+- **`space.access` suite.** Who gets a space credential under each policy, with a stub as the managing app of a managed space and another as a client app signing attestations.
 - **`space.manage` suite.** Creating, reading, changing and deleting permissioned spaces, their policies and their members.
 - **`space.records` suite.** Records in permissioned spaces, the 0.4.600 beta: every write method, the refusals the reference gives, validation and listing.
 - **`proxy.service` suite.** `atproto-proxy` calls to a stub: the request and its service auth token, the service's errors, and refused headers.
@@ -17,6 +18,7 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 - **Lexicons.** `@atproto/api` 0.32.11 and `@atproto/lexicon` 0.7.23, which include the `com.atproto.space.*`, `memberspace`, `managedspace` and `personalspace` lexicons and `com.atproto.server.reserveKemKey`.
 
 ### Fixed
+- **Account names over 8 characters no longer collide.** A handle keeps only 8 characters of the name, so two names that started with the same 8 got the same handle. A longer name now keeps its first 5 and 3 from a hash of the whole name. Names of 8 or fewer are unchanged.
 - **Made-up methods under `com.example.`** are no longer reported as missing from the lexicons.
 - **Keys in DID documents are compared by position.** Each PDS makes its own keys, so `publicKeyMultibase` values are numbered like DIDs and CIDs and no longer show as differences.
 
