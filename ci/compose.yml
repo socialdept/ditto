@@ -10,7 +10,7 @@ x-health: &health
   start_interval: 2s
 
 x-pds: &pds
-  image: ghcr.io/bluesky-social/pds:0.4.5044@sha256:26ac2c219014bed23e68db7fd37df10766bf6733cb2269e457f9a57d2d5b1fbc
+  image: ghcr.io/bluesky-social/pds:0.4.600@sha256:56a265473c54e76aa69902f73a6ec6eb44d90b49a40526a725bcf69ec3e22f93
   init: true
   depends_on:
     plc: { condition: service_started }
