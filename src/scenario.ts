@@ -9,7 +9,7 @@ import { readCar } from '@atproto/repo'
 import { Subscription, type Frame } from './firehose.ts'
 import { checkFrame, checkResponse, type LexiconProblem } from './lexicon.ts'
 import type { Target } from './targets.ts'
-import { Xrpc, type CallOptions, type Response } from './xrpc.ts'
+import { Xrpc, type CallOptions, type HttpMethod, type Response } from './xrpc.ts'
 
 export type Kind = 'happy' | 'sad'
 /** What a partner's handles carry for the target they belong to, such as -9m. */
@@ -204,7 +204,7 @@ export class Context {
   }
 
   /** A plain HTTP call outside XRPC, such as an OAuth endpoint, recorded and compared under its path. */
-  http(method: 'GET' | 'POST', path: string, opts: StepOptions = {}) {
+  http(method: HttpMethod, path: string, opts: StepOptions = {}) {
     return this.record(this.xrpc.http(method, path, opts), opts, false)
   }
 

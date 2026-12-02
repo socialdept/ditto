@@ -3,6 +3,8 @@
 
 import type { Target } from './targets.ts'
 
+export type HttpMethod = 'GET' | 'POST' | 'HEAD' | 'OPTIONS'
+
 export type Auth = { bearer: string } | { basic: [string, string] } | { header: string }
 
 export type CallOptions = {
@@ -20,6 +22,8 @@ export type Response = {
   /** The XRPC method, or the path of a plain HTTP call such as /oauth/par. */
   nsid: string
   kind: 'query' | 'procedure'
+  /** The HTTP method, when a plain HTTP call used one other than GET for a query or POST for a procedure. */
+  method?: string
   status: number
   contentType: string
   /** Parsed JSON body, or undefined when the body was empty or not JSON. */
@@ -46,12 +50,12 @@ export class Xrpc {
     return this.call('procedure', nsid, opts)
   }
 
-  /** A plain HTTP call outside XRPC, such as an OAuth endpoint. Recorded under its path. */
-  http(method: 'GET' | 'POST', path: string, opts: CallOptions = {}) {
-    return this.call(method === 'GET' ? 'query' : 'procedure', path, opts, path)
+  /** A plain HTTP call, such as an OAuth endpoint or an XRPC method with another HTTP method. Recorded under its path. */
+  http(method: HttpMethod, path: string, opts: CallOptions = {}) {
+    return this.call(method === 'GET' || method === 'HEAD' || method === 'OPTIONS' ? 'query' : 'procedure', path, opts, path, method)
   }
 
-  private async call(kind: Response['kind'], nsid: string, opts: CallOptions, path = `/xrpc/${nsid}`): Promise<Response> {
+  private async call(kind: Response['kind'], nsid: string, opts: CallOptions, path = `/xrpc/${nsid}`, method?: HttpMethod): Promise<Response> {
     const url = new URL(path, this.target.url)
     for (const [k, v] of Object.entries(opts.query ?? {})) {
       if (v === undefined) continue
@@ -77,12 +81,13 @@ export class Xrpc {
     }
 
     const started = performance.now()
-    const res = await fetch(url, { method: kind === 'query' ? 'GET' : 'POST', headers, body, redirect: 'manual' })
+    const usual = kind === 'query' ? 'GET' : 'POST'
+    const res = await fetch(url, { method: method ?? usual, headers, body, redirect: 'manual' })
     const raw = new Uint8Array(await res.arrayBuffer())
     const ms = Math.round(performance.now() - started)
 
     const contentType = (res.headers.get('content-type') ?? '').split(';')[0]!.trim()
-    const out: Response = { nsid, kind, status: res.status, contentType, headers: Object.fromEntries(res.headers), ms }
+    const out: Response = { nsid, kind, ...(method && method !== usual ? { method } : {}), status: res.status, contentType, headers: Object.fromEntries(res.headers), ms }
     if (contentType === 'application/json' || (raw.length && raw[0] === 0x7b)) {
       try {
         out.body = JSON.parse(new TextDecoder().decode(raw))

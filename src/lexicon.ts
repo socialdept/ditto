@@ -23,8 +23,9 @@ export const GENERIC_ERRORS = new Set([
 ])
 
 /**
- * Error names from the auth layer: service auth tokens and space credentials. Any method that takes them may answer
- * these, and no lexicon declares them.
+ * Error names from the auth layer: service auth tokens, space credentials and OAuth scopes. Any method that takes them
+ * may answer these, and no lexicon declares them. A scope refusal is ScopeMissingError on the reference, and
+ * InsufficientScope or RFC 6750's insufficient_scope on others.
  */
 export const AUTH_ERRORS = new Set([
   'BadJwt',
@@ -36,6 +37,9 @@ export const AUTH_ERRORS = new Set([
   'InvalidCredential',
   'BadSpaceSignature',
   'BadSpaceAudience',
+  'ScopeMissingError',
+  'InsufficientScope',
+  'insufficient_scope',
 ])
 
 export type LexiconProblem = { kind: 'output' | 'error-name' | 'unknown-method'; detail: string }
