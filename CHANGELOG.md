@@ -2,6 +2,14 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.8
+
+### Added
+- **KEM key scenarios.** `server.identity` checks that reserveKemKey gives the same key for the same DID and a new one otherwise, and that submitPlcOperation refuses an operation that drops or replaces the account's `#atproto_kem` key. `migration.account` moves an account in with a PLC operation that leaves the key out, as a tool that builds its own operation does, and waits up to 90 s for the PDS's spaces migration to publish it once the account is activated. It is skipped while the PDS reports the migration has not started.
+
+### Changed
+- **The spaces migration starts at once in `ditto ci`.** The reference, the partner and the built-in candidates start it with no random delay (`PDS_SPACES_MIGRATION_JITTER_WINDOW_MS: '0'`, `COCOON_SPACES_MIGRATION_JITTER_WINDOW: 0s`).
+
 ## Version 0.2.7
 
 ### Added
