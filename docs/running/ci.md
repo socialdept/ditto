@@ -4,7 +4,7 @@
 bun src/cli.ts ci cocoon --image my-pds-build --junit reports/ditto.xml
 ```
 
-This starts a network of its own: the candidate, a Bluesky PDS as the [partner](../scenarios/partner.md), a PLC directory and a [Mailpit](https://mailpit.axllent.org) mail catcher. With `--compare bluesky`, a second Bluesky PDS starts as well, and the candidate is compared with it. It waits until every service is healthy, runs the scenarios in a container on that network, and removes it all, containers, volumes and network, however the run ends. Each run has its own project name and fresh secrets, keeps no data and publishes no ports, so runs never clash. A failed run writes every service's log to `reports/<project>.log`.
+This starts a network of its own: the candidate, a Bluesky PDS as the [partner](../scenarios/partner.md), a PLC directory, a [Mailpit](https://mailpit.axllent.org) mail catcher and the stub services scenarios start with `t.stub()`. With `--compare bluesky`, a second Bluesky PDS starts as well, and the candidate is compared with it. It waits until every service is healthy, runs the scenarios in a container on that network, and removes it all, containers, volumes and network, however the run ends. Each run has its own project name and fresh secrets, keeps no data and publishes no ports, so runs never clash. A failed run writes every service's log to `reports/<project>.log`.
 
 ## The candidate
 

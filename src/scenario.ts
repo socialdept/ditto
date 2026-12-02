@@ -17,7 +17,7 @@ export const ownerSuffix = (target: string) => `-${(BigInt(Bun.hash(target)) % 1
 /** The domain of a target's test addresses. */
 export const emailDomain = (target: string) => `${target}.ditto-mail.test`
 
-export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth'
+export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth' | 'stubs'
 
 export type Scenario = {
   /** Stable id used by .ditto.yml, the suite name plus a slug of the title unless given. */
@@ -49,6 +49,47 @@ export const slug = (title: string) =>
     .replace(/^-|-$/g, '')
 
 export class ExpectationFailed extends Error {}
+
+/** A stub service a scenario started with `t.stub()`: what it answers, and what it was sent. */
+export class Stub {
+  readonly id: string
+  readonly did: string
+  /** The address the PDS reaches the stub at. XRPC calls go to {url}/xrpc/{nsid}, files to {url}/{path}. */
+  readonly url: string
+
+  constructor(
+    private base: string,
+    info: { id: string; did: string; url: string },
+  ) {
+    this.id = info.id
+    this.did = info.did
+    this.url = info.url
+  }
+
+  private async control(path: string, init?: RequestInit) {
+    const res = await fetch(`${this.base}/_stubs/${this.id}${path}`, { ...init, headers: { 'content-type': 'application/json' } })
+    if (!res.ok) throw new ExpectationFailed(`The stub service answered ${res.status} to ${path}: ${await res.text()}`)
+    return res.json()
+  }
+
+  /** Sets what the stub answers to one method. Without it, a method answers 200 with {}. */
+  respond(nsid: string, answer: { status?: number; body?: unknown; delayMs?: number }) {
+    return this.control('/respond', { method: 'PUT', body: JSON.stringify({ nsid, ...answer }) })
+  }
+
+  /** Serves JSON files under the stub's URL, such as OAuth client metadata and its JWKS. */
+  serve(files: Record<string, unknown>) {
+    return this.control('/files', { method: 'PUT', body: JSON.stringify(files) })
+  }
+
+  /** Every XRPC call the stub has received, oldest first, optionally only one method's. */
+  async calls(nsid?: string): Promise<StubCall[]> {
+    const { calls } = (await this.control('/calls')) as { calls: StubCall[] }
+    return nsid ? calls.filter((c) => c.nsid === nsid) : calls
+  }
+}
+
+export type StubCall = { nsid: string; method: string; query: Record<string, string>; headers: Record<string, string>; body: unknown; at: string }
 
 /** Thrown by `skip`: the scenario cannot run on this target, for the reason given. */
 export class ScenarioSkipped extends Error {}
@@ -257,6 +298,18 @@ export class Context {
 
   check(condition: unknown, message: string) {
     if (!condition) throw new ExpectationFailed(message)
+  }
+
+  /**
+   * Starts a stub service with its own did:plc, for a PDS to call out to. Services name their endpoint as "{url}" to
+   * point at the stub, for example { atproto_space_syncer: { type: 'AtprotoSpaceSyncer', endpoint: '{url}' } }.
+   */
+  async stub(services: Record<string, { type: string; endpoint: string }> = {}): Promise<Stub> {
+    const base = this.target.stubs
+    if (!base) throw new ExpectationFailed(`${this.target.name} has no stub services configured.`)
+    const res = await fetch(`${base}/_stubs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ services }) })
+    if (!res.ok) throw new ExpectationFailed(`The stub service refused a new stub: ${res.status} ${await res.text()}`)
+    return new Stub(base, (await res.json()) as { id: string; did: string; url: string })
   }
 
   /**

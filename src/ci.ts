@@ -52,6 +52,8 @@ export const COMPARABLE = ['bluesky']
 export async function up(file: string, image?: string, compare = false): Promise<Network> {
   const project = `ditto-ci-${secret().slice(0, 8)}`
   const env: Record<string, string> = {
+    // The stubs service runs the repo's own code, mounted like the run's container.
+    DITTO_ROOT: resolve(import.meta.dir, '..'),
     DITTO_ADMIN_PASSWORD: secret(),
     DITTO_REF_JWT_SECRET: secret(),
     DITTO_PARTNER_JWT_SECRET: secret(),
@@ -80,7 +82,7 @@ export async function targets(net: Network): Promise<TargetsFile> {
   const name = labels['ditto.name'] || basename(net.file).replace(/\.ya?ml$/, '')
   const implementation = labels['ditto.implementation'] as Implementation | undefined
   if (implementation && !IMPLEMENTATIONS.includes(implementation)) throw new Error(`${net.file} gives the candidate ditto.implementation "${implementation}". Use ${IMPLEMENTATIONS.join(', ')}.`)
-  const common = { adminPassword: net.env.DITTO_ADMIN_PASSWORD, plc: 'http://plc:2582', mail: 'http://mailpit:8025', mailKind: 'mailpit' as const }
+  const common = { adminPassword: net.env.DITTO_ADMIN_PASSWORD, plc: 'http://plc:2582', mail: 'http://mailpit:8025', mailKind: 'mailpit' as const, stubs: 'http://stubs:8080' }
   const bluesky = (name: string, service: string): Target => ({ name, implementation: 'bluesky', url: `http://${service}:3000`, handleDomain: `${service}.ditto.test`, publicHost: `${service}.ditto.test`, ...common })
   return {
     ...(net.compare ? { compare: 'bluesky' } : {}),

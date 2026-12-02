@@ -18,6 +18,8 @@ export type Target = {
   plc?: string
   /** The host the PDS names itself by, in its DID document and PLC entries, when it differs from the url's. */
   publicHost?: string
+  /** The stub services this PDS can reach (src/stubs/server.ts), for scenarios that need a service to call out to. */
+  stubs?: string
   /** The mail catcher this PDS sends to, for flows that email a code. Its API's base URL. */
   mail?: string
   /** What kind of catcher `mail` is: mailpit (the default), mailhog, or atmosfera, an Atmosfera sandbox's mail service. */
