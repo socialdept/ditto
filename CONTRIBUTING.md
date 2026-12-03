@@ -20,7 +20,7 @@ These areas have no scenarios at all yet:
 | Area | Examples |
 | --- | --- |
 | Firehose limits | `OutdatedCursor` for a cursor older than the backfill window, a consumer too slow to keep up. |
-| OAuth clients | Confidential clients with `private_key_jwt`, which need client metadata on an `https` host the PDS can reach, `include:` permission sets, refresh token and session lifetimes. |
+| OAuth clients | Confidential clients with `private_key_jwt`, which need client metadata on an `https` host the PDS can reach, `include:` permission sets, the 180 day refresh token limit for confidential clients. |
 | HTTP itself | CORS response headers on an actual request, and which headers a preflight allows. |
 | Records | Oversized records, deeply nested values. |
 

@@ -17,8 +17,15 @@ The candidate is a built-in name (`cocoon` or `bluesky`) or the path of a compos
 | `ditto.public-host` | The host the candidate names itself by. Default `candidate.ditto.test`. |
 | `ditto.expectations` | Where the image keeps its `.ditto.yml`. Default `/.ditto.yml`. |
 | `ditto.implementation` | `bluesky` gives the candidate ditto's known results and sign-in steps for the Bluesky PDS. Optional. |
+| `ditto.clock` | The file the candidate reads its clock offset from, under `/clock`, such as `/clock/candidate`. Mount the `clock` volume at `/clock`. The image can carry the label itself, so only builds that can move their clock claim one. Without it, the scenarios that move a clock are skipped. See [Moving the clock](#moving-the-clock). |
 
 The candidate gets the admin password from `DITTO_ADMIN_PASSWORD`, the PLC directory at `http://plc:2582` and SMTP at `mailpit:1025`. Everything speaks plain HTTP by container name.
+
+## Moving the clock
+
+Scenarios marked `needs: ['clock']`, such as the token and session lifetimes in `oauth.lifetimes`, move the PDS's clock forward past a limit. ditto writes the offset to the target's clock file as `+<seconds>`, the format [libfaketime](https://github.com/wolfcw/libfaketime) reads, and only ever moves it forward, then waits 100 ms before the next call. These scenarios run after every other one, one at a time.
+
+The Bluesky PDS runs with libfaketime added, from [`ci/bluesky-clock.Dockerfile`](../../ci/bluesky-clock.Dockerfile), for the candidate and the PDS compared with. libfaketime works on a process that reads the time through the C library. A Go binary reads the clock directly, so a Go PDS has to read the offset file itself, ideally behind a setting it only honors in development. Reading it on a timer works when the timer is shorter than 100 ms.
 
 An image without a `.ditto.yml` of its own can get one from the candidate file, as a compose config mounted into the container with `ditto.expectations` naming it. `cocoon.yml` does this for upstream Cocoon, only while its default image runs (`DITTO_DEFAULT_IMAGE` is set then), so a fork's build passed with `--image` is read from its own file.
 

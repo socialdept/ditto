@@ -78,7 +78,7 @@ export class OAuth {
   async post(path: string, form: Record<string, string>, step: Step = {}, proof: ProofOptions = {}): Promise<Call> {
     const send = async () => {
       const nonce = proof.nonce === false ? undefined : (proof.nonce ?? this.nonces.get('as'))
-      const dpop = proof.proof ?? (await (proof.key ?? this.key).proof('POST', this.issuer + path, { nonce, iat: proof.iat, jwk: proof.jwk }))
+      const dpop = proof.proof ?? (await (proof.key ?? this.key).proof('POST', this.issuer + path, { nonce, iat: proof.iat ?? this.t.now(), jwk: proof.jwk }))
       this.lastProof = dpop
       const res = await this.t.http('POST', path, { form, headers: { dpop }, quiet: true, label: step.label, setup: step.setup, ignore: step.ignore })
       if (res.headers['dpop-nonce']) this.nonces.set('as', res.headers['dpop-nonce'])
@@ -95,7 +95,7 @@ export class OAuth {
     const htm = kind === 'query' ? 'GET' : 'POST'
     const send = async () => {
       const nonce = proof.nonce === false ? undefined : (proof.nonce ?? this.nonces.get('rs'))
-      const dpop = proof.proof ?? (await (proof.key ?? this.key).proof(htm, `${this.resource}/xrpc/${nsid}`, { nonce, accessToken, iat: proof.iat, jwk: proof.jwk }))
+      const dpop = proof.proof ?? (await (proof.key ?? this.key).proof(htm, `${this.resource}/xrpc/${nsid}`, { nonce, accessToken, iat: proof.iat ?? this.t.now(), jwk: proof.jwk }))
       this.lastProof = dpop
       const res = await this.t[kind](nsid, { ...opts, auth: { header: `DPoP ${accessToken}` }, headers: { dpop }, quiet: true })
       if (res.headers['dpop-nonce']) this.nonces.set('rs', res.headers['dpop-nonce'])

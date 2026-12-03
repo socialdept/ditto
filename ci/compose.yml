@@ -10,7 +10,6 @@ x-health: &health
   start_interval: 2s
 
 x-pds: &pds
-  image: ghcr.io/bluesky-social/pds:0.4.600@sha256:56a265473c54e76aa69902f73a6ec6eb44d90b49a40526a725bcf69ec3e22f93
   init: true
   depends_on:
     plc: { condition: service_started }
@@ -80,12 +79,16 @@ services:
 
   ref:
     <<: *pds
+    # With libfaketime, so clock scenarios can move its time forward through /clock/ref.
+    build: { context: ., dockerfile: bluesky-clock.Dockerfile }
     profiles: [compare]
     hostname: ref.ditto.test
     networks: { default: { aliases: [ref.ditto.test] } }
     tmpfs: [/data]
+    volumes: ['clock:/clock']
     environment:
       <<: *pds-env
+      FAKETIME_TIMESTAMP_FILE: /clock/ref
       PDS_HOSTNAME: ref.ditto.test
       PDS_SERVICE_DID: did:web:ref.ditto.test
       PDS_SERVICE_HANDLE_DOMAINS: .ref.ditto.test
@@ -96,6 +99,7 @@ services:
 
   partner:
     <<: *pds
+    image: ghcr.io/bluesky-social/pds:0.4.600@sha256:56a265473c54e76aa69902f73a6ec6eb44d90b49a40526a725bcf69ec3e22f93
     hostname: partner.ditto.test
     networks: { default: { aliases: [partner.ditto.test] } }
     tmpfs: [/data]
@@ -108,3 +112,7 @@ services:
       PDS_MODERATION_EMAIL_ADDRESS: moderation@ditto.test
       PDS_JWT_SECRET: ${DITTO_PARTNER_JWT_SECRET:?}
       PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX: ${DITTO_PARTNER_ROTATION_KEY:?}
+
+volumes:
+  # Clock offsets ditto writes for the PDSes that can move their time, one file each. See ci/bluesky-clock.Dockerfile.
+  clock: {}

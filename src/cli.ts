@@ -145,7 +145,7 @@ function runArgs(): string[] {
 }
 
 /** Runs the scenarios in a container on the network, where the PDSes are reachable by name. */
-async function inNetwork(network: string, targets: TargetsFile, name?: string): Promise<number> {
+async function inNetwork(network: string, targets: TargetsFile, name?: string, volumes: string[] = []): Promise<number> {
   const args = runArgs()
   if (values['write-expectations']) args.push('--json', HANDOFF)
   // The container sees the repo at /ditto, so output files must be inside it.
@@ -158,7 +158,7 @@ async function inNetwork(network: string, targets: TargetsFile, name?: string): 
   }
   const tty = process.stdout.isTTY
   const proc = Bun.spawn(
-    ['docker', 'run', '--rm', '-i', ...(tty ? ['-t'] : []), ...(name ? ['--name', name] : []), '--network', network, '-v', `${root}:/ditto`, '-w', '/ditto', '-e', 'DITTO_TARGETS', '-e', `NO_COLOR=${tty ? '' : '1'}`, BUN_IMAGE, 'bun', 'src/cli.ts', ...args],
+    ['docker', 'run', '--rm', '-i', ...(tty ? ['-t'] : []), ...(name ? ['--name', name] : []), '--network', network, '-v', `${root}:/ditto`, ...volumes.flatMap((v) => ['-v', v]), '-w', '/ditto', '-e', 'DITTO_TARGETS', '-e', `NO_COLOR=${tty ? '' : '1'}`, BUN_IMAGE, 'bun', 'src/cli.ts', ...args],
     { env: { ...process.env, DITTO_TARGETS: JSON.stringify(targets) }, stdio: ['inherit', 'inherit', 'inherit'] },
   )
   const code = await proc.exited
@@ -323,7 +323,7 @@ async function ci(arg: string | undefined): Promise<number> {
     net = await up(file, values.image, !!values.compare, candidateEnv(values.env ?? []))
     const targets = await ciTargets(net)
     await attachExpectations(targets)
-    return await finish(await inNetwork(net.network, targets, `${net.project}-run`))
+    return await finish(await inNetwork(net.network, targets, `${net.project}-run`, [`${net.clockVolume}:/clock`]))
   } catch (err) {
     net ??= (err as { network?: Network }).network
     console.error((err as Error).message)

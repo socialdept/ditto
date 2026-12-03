@@ -185,14 +185,17 @@ export async function run(
   const runId = Math.random().toString(36).slice(2, 6)
   const results: ScenarioResult[] = new Array(scenarios.length)
   const base = opts.compareWith
-  let next = 0
+  // Scenarios that move a clock run last and one at a time: a jump in time would reach anything running beside them.
+  const moves = (s: Scenario) => s.needs?.includes('clock') ?? false
+  const indexes = scenarios.map((_, i) => i)
+  const timed = indexes.filter((i) => moves(scenarios[i]!))
+  const queue = indexes.filter((i) => !moves(scenarios[i]!))
 
-  async function worker() {
-    while (next < scenarios.length) {
-      const i = next++
+  async function worker(queue: number[]) {
+    for (let i = queue.shift(); i !== undefined; i = queue.shift()) {
       const scenario = scenarios[i]!
       const tag = `${runId}${i.toString(36)}`
-      const missing = (scenario.needs ?? []).filter((need) => (need === 'partner' ? !opts.partner : targets.some((t) => !{ admin: t.adminPassword, plc: t.plc, mail: t.mail, oauth: t.signIn, stubs: t.stubs }[need])))
+      const missing = (scenario.needs ?? []).filter((need) => (need === 'partner' ? !opts.partner : targets.some((t) => !{ admin: t.adminPassword, plc: t.plc, mail: t.mail, oauth: t.signIn, stubs: t.stubs, clock: t.clock }[need])))
       if (missing.length) {
         results[i] = { id: scenario.id, suite: scenario.suite, title: scenario.title, kind: scenario.kind, targets: [], skipped: `Needs ${missing.join(', ')} on every target.` }
         opts.onResult?.(results[i]!)
@@ -222,7 +225,8 @@ export async function run(
     }
   }
 
-  await Promise.all(Array.from({ length: opts.concurrency ?? 4 }, worker))
+  await Promise.all(Array.from({ length: opts.concurrency ?? 4 }, () => worker(queue)))
+  await worker(timed)
   return { results, used }
 }
 
