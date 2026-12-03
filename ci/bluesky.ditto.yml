@@ -22,3 +22,12 @@ expectations:
   - scenario: repo.records.create-record-refuses-a-bytes-that-is-not-base64
     status: fail
     reason: "A $bytes that is not base64 is stored as a plain map with a reserved $bytes key, and createRecord answers 200 where the scenario expects 400."
+  - scenario: server.accounts.two-create-accounts-racing-for-one-handle-create-one-account
+    status: fail
+    reason: "The createAccount that loses the race answers 500, from the unique constraint in its database, where the scenario expects 400."
+  - scenario: server.accounts.two-create-accounts-racing-for-one-email-create-one-account
+    status: fail
+    reason: "The createAccount that loses the race answers 500, from the unique constraint in its database, where the scenario expects 400."
+  - scenario: oauth.flow.an-access-token-lives-less-than-30-minutes
+    status: fail
+    reason: "Access tokens are issued with expires_in 3599, where the OAuth spec says they should live less than 30 minutes."

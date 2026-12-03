@@ -2,6 +2,14 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.10
+
+### Added
+- **Firehose cursors.** `sync.firehose` checks that a subscription without a cursor gets only events sequenced after it opened, in increasing order, and that a cursor of 0 replays from the oldest event without an error or `#info` frame first.
+- **Racing account creation.** `server.accounts` sends two createAccounts at once for the same handle, and for the same email. One account is created, the other call is refused with 400, and the handle resolves to the account created. The Bluesky PDS answers the losing call with 500, recorded as known failures.
+- **OAuth client checks.** `oauth.flow` checks that the metadata lists both `none` and `private_key_jwt` client authentication, that authorize with `prompt=none` and no signed-in session gives no code, and that an access token lives less than 30 minutes. The Bluesky PDS issues 1 hour tokens, recorded as a known failure.
+- `race(t, calls)` sends two calls at once and records the accepted one first, for scenarios about concurrent requests.
+
 ## Version 0.2.9
 
 ### Added

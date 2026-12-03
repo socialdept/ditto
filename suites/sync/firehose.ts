@@ -111,6 +111,37 @@ export default suite('sync.firehose', [
     t.check(mine[0]?.body.seq === second!.body.seq, `The replay starts at seq ${mine[0]?.body.seq}, the event after the cursor is ${second!.body.seq}.`)
   }),
 
+  happy('without a cursor only new events arrive', async (t) => {
+    // Event stream spec: with no cursor, the server starts at the current stream position.
+    const { s, sub: live, after } = await quietAccount(t, 'fhnow')
+    const auth = { bearer: s.accessJwt }
+    t.ok(await t.procedure('com.atproto.repo.createRecord', { label: 'create before subscribing', setup: true, auth, body: { repo: s.did, collection: NOTE, rkey: 'before', record: note('before') } }))
+    await live.waitFor(() => commits(after(), s.did).length >= 1)
+    const before = commits(after(), s.did)[0]!.body.seq as number
+    const fresh = await t.subscribe()
+    t.ok(await t.procedure('com.atproto.repo.createRecord', { label: 'create after subscribing', setup: true, auth, body: { repo: s.did, collection: NOTE, rkey: 'after', record: note('after') } }))
+    await fresh.waitFor((fs) => commits(fs, s.did).length >= 1)
+    const seqs = fresh.frames.filter((f) => f.op === 1 && typeof f.body.seq === 'number').map((f) => f.body.seq as number)
+    await t.recordFrames('event', commits(fresh.frames, s.did))
+    t.check(seqs.every((seq) => seq > before), `The subscription without a cursor sent seq ${Math.min(...seqs)}, from before it opened at ${before}.`)
+    t.check(seqs.every((seq, i) => i === 0 || seq > seqs[i - 1]!), `Sequence numbers do not increase: ${seqs.join(', ')}.`)
+  }),
+
+  happy('a cursor of 0 replays from the oldest event', async (t) => {
+    // Event stream spec: with cursor 0 the server starts at the oldest available seq and sends the whole backfill window.
+    const { s, sub: live, after } = await quietAccount(t, 'fhzero')
+    t.ok(await t.procedure('com.atproto.repo.createRecord', { label: 'create r1', setup: true, auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: NOTE, rkey: 'r1', record: note('r1') } }))
+    await live.waitFor(() => commits(after(), s.did).length >= 1)
+    const mine = commits(after(), s.did)[0]!.body.seq as number
+    const replay = await t.subscribe(0)
+    await replay.waitFor((fs) => fs.some((f) => f.op !== 1 || f.body.seq >= mine), { timeout: 30000 })
+    const first = replay.frames[0]
+    await t.recordFrames('first', first ? [first] : [])
+    t.check(first?.op === 1 && typeof first.body.seq === 'number', `The replay starts with ${first?.op === 1 ? first.t : `an error, ${first?.body.error}`}.`)
+    t.check(first?.body.seq <= mine, `The replay starts at seq ${first?.body.seq}, after the write at ${mine}.`)
+    t.check(replay.frames.some((f) => f.body.seq === mine), `The replay did not reach the write at seq ${mine}.`)
+  }),
+
   sad('a cursor ahead of the server is FutureCursor', async (t) => {
     const sub = await t.subscribe(Number.MAX_SAFE_INTEGER)
     await sub.waitFor((fs) => fs.some((f) => f.op !== 1), { timeout: 4000, settle: 0 })
