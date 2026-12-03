@@ -17,6 +17,8 @@ const WAIT_SECONDS = 300
 export type Network = {
   project: string
   network: string
+  /** The volume holding the clock offsets ditto writes, mounted at /clock in the run's container. */
+  clockVolume: string
   /** The candidate compose file. */
   file: string
   env: Record<string, string>
@@ -67,7 +69,7 @@ export async function up(file: string, image?: string, compare = false, candidat
     // DITTO_DEFAULT_IMAGE tells a candidate file its own default image runs, for settings only that image needs.
     ...(image ? { DITTO_CANDIDATE_IMAGE: image } : { DITTO_DEFAULT_IMAGE: '1' }),
   }
-  const net: Network = { project, network: `${project}_default`, file, env, compare }
+  const net: Network = { project, network: `${project}_default`, clockVolume: `${project}_clock`, file, env, compare }
   if (Object.keys(candidateEnv).length) {
     // JSON strings are YAML strings, so values need no further quoting.
     net.override = join(await mkdtemp(join(tmpdir(), 'ditto-')), 'candidate-env.yml')
@@ -92,7 +94,7 @@ export async function targets(net: Network): Promise<TargetsFile> {
   const implementation = labels['ditto.implementation'] as Implementation | undefined
   if (implementation && !IMPLEMENTATIONS.includes(implementation)) throw new Error(`${net.file} gives the candidate ditto.implementation "${implementation}". Use ${IMPLEMENTATIONS.join(', ')}.`)
   const common = { adminPassword: net.env.DITTO_ADMIN_PASSWORD, plc: 'http://plc:2582', mail: 'http://mailpit:8025', mailKind: 'mailpit' as const, stubs: 'http://stubs:8080' }
-  const bluesky = (name: string, service: string): Target => ({ name, implementation: 'bluesky', url: `http://${service}:3000`, handleDomain: `${service}.ditto.test`, publicHost: `${service}.ditto.test`, ...common })
+  const bluesky = (name: string, service: string, clock?: string): Target => ({ name, implementation: 'bluesky', url: `http://${service}:3000`, handleDomain: `${service}.ditto.test`, publicHost: `${service}.ditto.test`, ...common, ...(clock ? { clock } : {}) })
   return {
     ...(net.compare ? { compare: 'bluesky' } : {}),
     partner: 'partner',
@@ -104,9 +106,10 @@ export async function targets(net: Network): Promise<TargetsFile> {
         publicHost: labels['ditto.public-host'] || 'candidate.ditto.test',
         ...common,
         ...(implementation ? { implementation } : {}),
+        ...(labels['ditto.clock'] ? { clock: labels['ditto.clock'] } : {}),
         expectationSet: await fromContainer(net.project, 'candidate'),
       },
-      ...(net.compare ? [bluesky('bluesky', 'ref')] : []),
+      ...(net.compare ? [bluesky('bluesky', 'ref', '/clock/ref')] : []),
       bluesky('partner', 'partner'),
     ],
   }
@@ -128,6 +131,8 @@ export async function logs(net: Network, path: string) {
 
 /** Stops the network and removes its containers, volumes and network. */
 export async function down(net: Network) {
-  await compose(net, ['down', '-v', '--remove-orphans', '--timeout', '5'])
+  // --rmi local removes the images built for this project, such as the Bluesky PDS with libfaketime. The build cache
+  // keeps their layers, so the next run builds them again in seconds.
+  await compose(net, ['down', '-v', '--rmi', 'local', '--remove-orphans', '--timeout', '5'])
   if (net.override) await rm(dirname(net.override), { recursive: true, force: true })
 }

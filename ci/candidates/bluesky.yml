@@ -3,7 +3,11 @@
 
 services:
   candidate:
-    image: ${DITTO_CANDIDATE_IMAGE:-ghcr.io/bluesky-social/pds:0.4.600@sha256:56a265473c54e76aa69902f73a6ec6eb44d90b49a40526a725bcf69ec3e22f93}
+    # The image with libfaketime added, so clock scenarios can move its time forward through /clock/candidate.
+    build:
+      context: .
+      dockerfile: bluesky-clock.Dockerfile
+      args: { PDS_IMAGE: '${DITTO_CANDIDATE_IMAGE:-ghcr.io/bluesky-social/pds:0.4.600@sha256:56a265473c54e76aa69902f73a6ec6eb44d90b49a40526a725bcf69ec3e22f93}' }
     init: true
     hostname: candidate.ditto.test
     networks: { default: { aliases: [candidate.ditto.test] } }
@@ -11,7 +15,9 @@ services:
       ditto.name: bluesky
       ditto.handle-domain: candidate.ditto.test
       ditto.implementation: bluesky
+      ditto.clock: /clock/candidate
     tmpfs: [/data]
+    volumes: ['clock:/clock']
     environment:
       LOG_LEVEL: warn
       PDS_PORT: '3000'
@@ -33,6 +39,7 @@ services:
       PDS_EMAIL_FROM_ADDRESS: candidate@ditto.test
       PDS_MODERATION_EMAIL_ADDRESS: moderation@ditto.test
       PDS_SPACES_MIGRATION_JITTER_WINDOW_MS: '0'
+      FAKETIME_TIMESTAMP_FILE: /clock/candidate
       # Named, never called: the PDS stores preferences itself but refuses them without an AppView.
       PDS_BSKY_APP_VIEW_URL: https://appview.ditto.test
       PDS_BSKY_APP_VIEW_DID: did:web:appview.ditto.test

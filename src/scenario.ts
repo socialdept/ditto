@@ -18,7 +18,10 @@ export const ownerSuffix = (target: string) => `-${(BigInt(Bun.hash(target)) % 1
 /** The domain of a target's test addresses. */
 export const emailDomain = (target: string) => `${target}.ditto-mail.test`
 
-export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth' | 'stubs'
+/** How long ditto waits after moving a clock. A PDS reading its clock file on a timer must read it at least this often. */
+export const CLOCK_SETTLE_MS = 100
+
+export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth' | 'stubs' | 'clock'
 
 export type Scenario = {
   /** Stable id used by .ditto.yml, the suite name plus a slug of the title unless given. */
@@ -172,6 +175,26 @@ export class Context {
     if (!this.partnerTarget) throw new ExpectationFailed('No partner PDS is configured.')
     this.partnerContext ??= new Context(this.partnerTarget, this.tag, undefined, this)
     return this.partnerContext
+  }
+
+  // Time
+
+  /** The target's time in Unix seconds, ahead of ditto's own by however far the scenarios have moved its clock. */
+  now() {
+    return Math.floor(Date.now() / 1000) + (this.target.clockOffset ?? 0)
+  }
+
+  /**
+   * Moves the target's clock forward, for scenarios with `needs: ['clock']`. The runner gives those scenarios the
+   * targets to themselves, one at a time after every other scenario, and never moves a clock back.
+   */
+  async advanceClock(seconds: number) {
+    const file = this.target.clock
+    if (!file) throw new Error(`${this.target.name} has no clock to move.`)
+    this.target.clockOffset = (this.target.clockOffset ?? 0) + seconds
+    await Bun.write(file, `+${this.target.clockOffset}\n`)
+    // A PDS that reads the file on a timer, rather than on every call, has this long to see the new offset.
+    await Bun.sleep(CLOCK_SETTLE_MS)
   }
 
   // Names

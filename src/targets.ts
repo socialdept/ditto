@@ -34,6 +34,13 @@ export type Target = {
    * its known results, unless the target names its own .ditto.yml.
    */
   implementation?: Implementation
+  /**
+   * A file the PDS reads its clock offset from, as ditto's run sees it. ditto writes the offset as `+<seconds>`, the
+   * format libfaketime reads, and only ever moves it forward. Without one, the scenarios that need time to pass are skipped.
+   */
+  clock?: string
+  /** Seconds the target's clock has been moved forward in this run. */
+  clockOffset?: number
   /** Path to the target's .ditto.yml, relative to the targets file. */
   expectations?: string
   /** The parsed expectations, filled in when the targets are loaded. */

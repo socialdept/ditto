@@ -25,6 +25,8 @@ services:
       - -ec
       - mkdir -p /data/keys; /cocoon create-rotation-key --out /data/keys/rotation.key; /cocoon create-private-jwk --out /data/keys/jwk.key; exec /cocoon run
     tmpfs: [/data]
+    # For an image whose clock ditto can move, which says so with a ditto.clock label of its own.
+    volumes: ['clock:/clock']
     environment:
       COCOON_LOG_LEVEL: warn
       COCOON_ADDR: ':3000'
