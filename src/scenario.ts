@@ -371,3 +371,13 @@ export class Context {
     return { did: res.body.did, handle: res.body.handle, email, password, accessJwt: res.body.accessJwt, refreshJwt: res.body.refreshJwt }
   }
 }
+
+/**
+ * Sends two calls at once and records them with the accepted one first, since which one wins differs from run to run.
+ */
+export async function race(t: Context, calls: [() => Promise<Call>, () => Promise<Call>]) {
+  const results = await Promise.all(calls.map((c) => c()))
+  const sorted = [...results].sort((a, b) => a.status - b.status)
+  for (const r of sorted) t.keep(r)
+  return sorted
+}

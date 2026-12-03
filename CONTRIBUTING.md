@@ -19,11 +19,10 @@ These areas have no scenarios at all yet:
 
 | Area | Examples |
 | --- | --- |
-| Firehose limits | `OutdatedCursor`, a consumer too slow to keep up, `#info` frames. |
-| OAuth clients | Confidential clients with `private_key_jwt`, `include:` permission sets, token expiry, `prompt` values. |
+| Firehose limits | `OutdatedCursor` for a cursor older than the backfill window, a consumer too slow to keep up. |
+| OAuth clients | Confidential clients with `private_key_jwt`, which need client metadata on an `https` host the PDS can reach, `include:` permission sets, refresh token and session lifetimes. |
 | HTTP itself | CORS response headers on an actual request, and which headers a preflight allows. |
 | Records | Oversized records, deeply nested values. |
-| Concurrency | Racing account creation. |
 
 A scenario's checks judge every PDS, the Bluesky PDS included, so each check has to come from the spec, a lexicon or an RFC the spec relies on. When the spec is silent, leave it to `--compare`. See [Writing scenarios](docs/scenarios/writing.md).
 

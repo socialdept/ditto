@@ -26,6 +26,10 @@ export default suite('oauth.flow', [
     t.check(as.client_id_metadata_document_supported === true, 'Client metadata documents are not supported.')
     t.check(as.dpop_signing_alg_values_supported?.includes('ES256'), 'DPoP with ES256 is not supported.')
     t.check(as.code_challenge_methods_supported?.includes('S256'), 'PKCE with S256 is not supported.')
+    // OAuth spec: token_endpoint_auth_methods_supported must include none (public clients) and private_key_jwt.
+    for (const method of ['none', 'private_key_jwt']) {
+      t.check(as.token_endpoint_auth_methods_supported?.includes(method), `Client authentication with ${method} is not advertised.`)
+    }
   }),
 
   happy(
@@ -79,6 +83,18 @@ export default suite('oauth.flow', [
       t.check(next.body?.refresh_token && next.body.refresh_token !== tokens.refresh_token, 'Refreshing kept the same refresh token.')
       t.ok(await client.xrpc('query', 'com.atproto.server.getSession', next.body.access_token, { label: 'getSession with the new token' }))
       t.fails(await client.token({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token! }, { label: 'refresh with the used token' }), 400, 'invalid_grant')
+    },
+    oauth,
+  ),
+
+  happy(
+    'an access token lives less than 30 minutes',
+    async (t) => {
+      // The OAuth spec: "access token lifetimes should be less than 30 minutes in all situations."
+      const { tokens } = await signedIn(t, 'lifetime')
+      const seconds = tokens.expires_in
+      t.check(typeof seconds === 'number' && seconds > 0, `The token response gives expires_in ${seconds}.`)
+      t.check(typeof seconds === 'number' && seconds < 1800, `The access token lives ${seconds} seconds, 30 minutes or more.`)
     },
     oauth,
   ),
@@ -186,5 +202,21 @@ export default suite('oauth.flow', [
       t.fails(await client.xrpc('query', 'com.atproto.server.getSession', tokens.access_token, {}, { key: await DpopKey.create() }), 401)
     },
     { ...oauth, id: 'dpop-token-refused-with-another-key' },
+  ),
+
+  sad(
+    'authorize with prompt=none and no session gives no code',
+    async (t) => {
+      // Without a signed-in user nothing can approve the request. A server may show its sign-in page or send the
+      // browser back with an error, and either way it must not issue a code.
+      const account = await t.createAccount('promptnone')
+      const client = await OAuth.start(t)
+      const { requestUri, clientId: id } = await client.par(account, { prompt: 'none' }, { setup: true })
+      if (!requestUri) return
+      const res = await t.http('GET', `/oauth/authorize?${new URLSearchParams({ client_id: id, request_uri: requestUri })}`, { label: 'authorize with prompt=none', ignore: ['body'] })
+      const location = res.headers.location ? new URL(res.headers.location, client.issuer) : undefined
+      t.check(!location?.searchParams.has('code'), `authorize sent the browser back with a code: ${location?.href}.`)
+    },
+    oauth,
   ),
 ])

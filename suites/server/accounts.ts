@@ -1,4 +1,4 @@
-import { happy, sad, suite } from '../../src/scenario.ts'
+import { happy, race, sad, suite } from '../../src/scenario.ts'
 
 const create = 'com.atproto.server.createAccount'
 
@@ -32,6 +32,24 @@ export default suite('server.accounts', [
   sad('createAccount refuses an email that is taken', async (t) => {
     await t.createAccount('mail')
     t.fails(await t.procedure(create, { body: { handle: t.handle('mail2'), email: t.email('mail'), password: t.password('mail2') } }), 400)
+  }),
+
+  sad('two createAccounts racing for one handle create one account', async (t) => {
+    const handle = t.handle('racehandle')
+    const signUp = (name: string) => () => t.procedure(create, { label: 'createAccount racing for the same handle', quiet: true, body: { handle, email: t.email(name), password: t.password(name) } })
+    const [won, lost] = await race(t, [signUp('racehandle1'), signUp('racehandle2')])
+    t.ok(won!)
+    t.fails(lost!, 400)
+    const resolved = t.ok(await t.query('com.atproto.identity.resolveHandle', { label: 'resolveHandle after the race', query: { handle } }))
+    t.check(resolved.body.did === won!.body.did, `The handle resolves to ${resolved.body.did}, the account created was ${won!.body.did}.`)
+  }),
+
+  sad('two createAccounts racing for one email create one account', async (t) => {
+    const email = t.email('raceemail')
+    const signUp = (name: string) => () => t.procedure(create, { label: 'createAccount racing for the same email', quiet: true, body: { handle: t.handle(name), email, password: t.password(name) } })
+    const [won, lost] = await race(t, [signUp('raceemail1'), signUp('raceemail2')])
+    t.ok(won!)
+    t.fails(lost!, 400)
   }),
 
   sad('createAccount refuses a handle with invalid syntax', async (t) => {

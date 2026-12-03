@@ -37,6 +37,7 @@ export default suite('server.sessions', [
 - `ClientApp.start(t)` (from `src/client-app.ts`) starts a stub OAuth client app that publishes its client metadata with its key, and `app.attest(aud, { forged })` signs a client attestation for a space host, or signs one with a different key. Its `clientId` goes in a space's `allowedApps`.
 - `SpaceCredential.authorize(t, space, as?)` (from `src/space-credential.ts`) gets a space credential with a fresh P-256 key, through a delegation token from `as`'s PDS when given. `cred.headers(audience)` signs headers that present it, and `macRequest(kemKey, profile)` makes the `accept-signature` header that asks a repo host for a MAC.
 - `t.partner` is the partner PDS's context, for scenarios marked `{ needs: ['partner'] }`. See [The partner PDS](partner.md).
+- `race(t, [call, call])`, imported from `src/scenario.ts`, sends two calls at once and returns them with the accepted one first, since which one wins changes from run to run.
 - `t.subscribe(cursor?)` opens subscribeRepos, and `t.recordFrames(label, frames)` adds frames to the comparison, one entry each. Subscriptions close when the scenario ends.
 
 ## What to expect

@@ -1,18 +1,8 @@
-import { happy, sad, suite, type Call, type Context } from '../../src/scenario.ts'
+import { happy, race, sad, suite } from '../../src/scenario.ts'
 
 const NOTE = 'com.example.ditto.note'
 const note = (body: string) => ({ $type: NOTE, body })
 const W = 'com.atproto.repo.applyWrites#'
-
-/**
- * Sends two calls at once and records them with the accepted one first, since which one wins differs from run to run.
- */
-async function race(t: Context, calls: [() => Promise<Call>, () => Promise<Call>]) {
-  const results = await Promise.all(calls.map((c) => c()))
-  const sorted = [...results].sort((a, b) => a.status - b.status)
-  for (const r of sorted) t.keep(r)
-  return sorted
-}
 
 export default suite('repo.writes', [
   happy('applyWrites creates, updates and deletes in one commit', async (t) => {
