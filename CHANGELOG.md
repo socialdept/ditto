@@ -2,6 +2,18 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.9
+
+### Added
+- **Granular OAuth scopes.** `oauth.scopes` signs in with one permission at a time and checks what it grants: `repo:` for one collection and with `action=create`, `rpc:` with a method and an audience, with `aud=*` and as `rpc:*` for one audience, through getServiceAuth, and `blob:image/*` through uploadBlob. `rpc:*?aud=*` and `rpc:` without an audience are invalid permissions and must grant nothing.
+- **XRPC over HTTP.** `server.http` checks that a query called with POST and a procedure called with GET are refused, and compares `HEAD` on a query and a CORS preflight.
+- **Record data model.** `repo.records` creates records at the edges of the record key syntax (512 characters, every allowed punctuation mark, `...`) and with `$bytes` and `$link` values, and refuses a float, a `$bytes` that is not base64 and a `$link` that is not a CID. The Bluesky PDS stores the last two as plain maps, recorded as known failures.
+- **Racing writes.** `repo.writes` sends two writes at once on the same `swapCommit`, and two putRecords with `swapRecord: null` for the same rkey. Exactly one lands and the other is `InvalidSwap`.
+- `t.http` takes `HEAD` and `OPTIONS`, and the OAuth client's `xrpc` takes a raw body.
+
+### Changed
+- **Scope errors are auth errors.** `ScopeMissingError`, `InsufficientScope` and `insufficient_scope` are not reported as undeclared error names.
+
 ## Version 0.2.8
 
 ### Added

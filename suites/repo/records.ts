@@ -193,6 +193,54 @@ export default suite('repo.records', [
     }
   }),
 
+  happy('createRecord accepts record keys at the edges of the allowed syntax', async (t) => {
+    // Record key spec: 1 to 512 characters from A-Za-z0-9 and .-_:~, other than "." and "..".
+    const s = await t.createAccount('rkeyedge')
+    const auth = { bearer: s.accessJwt }
+    for (const [label, rkey] of [
+      ['512 characters', 'k'.repeat(512)],
+      ['every allowed punctuation mark', 'a.b-c_d:e~f'],
+      ['three dots', '...'],
+      ['a DID', 'did:plc:ditto'],
+      ['one character', 'x'],
+    ] as const) {
+      const res = t.ok(await t.procedure('com.atproto.repo.createRecord', { label: `rkey with ${label}`, auth, body: { repo: s.did, collection: NOTE, rkey, record: note(label) } }))
+      t.check(res.body.uri === `at://${s.did}/${NOTE}/${rkey}`, `The rkey with ${label} came back as ${res.body.uri}.`)
+      const got = t.ok(await t.query('com.atproto.repo.getRecord', { label: `getRecord of the rkey with ${label}`, query: { repo: s.did, collection: NOTE, rkey } }))
+      t.check(got.body.value?.body === label, `getRecord of the rkey with ${label} gave another value.`)
+    }
+  }),
+
+  sad('createRecord refuses a float', async (t) => {
+    // Data model spec: floats are not allowed in atproto, in a record of any collection.
+    const s = await t.createAccount('float')
+    t.fails(await t.procedure('com.atproto.repo.createRecord', { auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: NOTE, record: { ...note('float'), ratio: 1.5 } } }), 400)
+  }),
+
+  happy('createRecord keeps $bytes and $link values as written', async (t) => {
+    // Data model spec: bytes are a $bytes object (base64, no padding) and CID links a $link object, in JSON.
+    const s = await t.createAccount('typed')
+    const link = 'bafyreidfayvfuwqa7qlnopdjiqrxzs6blmoeu4rujcjtnci5beludirz2a'
+    const record = { ...note('typed'), data: { $bytes: 'ZGl0dG8' }, ref: { $link: link }, nested: [{ deep: { $bytes: 'AQID' } }] }
+    const res = t.ok(await t.procedure('com.atproto.repo.createRecord', { auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: NOTE, rkey: 'typed', record } }))
+    t.check(typeof res.body.cid === 'string', 'createRecord gave no CID.')
+    const got = t.ok(await t.query('com.atproto.repo.getRecord', { query: { repo: s.did, collection: NOTE, rkey: 'typed' } }))
+    const v = got.body.value
+    t.check(v?.data?.$bytes === 'ZGl0dG8' && v?.ref?.$link === link && v?.nested?.[0]?.deep?.$bytes === 'AQID', `getRecord gave ${JSON.stringify(v)}.`)
+  }),
+
+  sad('createRecord refuses a $bytes that is not base64', async (t) => {
+    // Data model spec: $bytes holds base64. Keys starting with $ are reserved for the data model.
+    const s = await t.createAccount('badbytes')
+    t.fails(await t.procedure('com.atproto.repo.createRecord', { auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: NOTE, record: { ...note('bytes'), value: { $bytes: 'not base64!' } } } }), 400)
+  }),
+
+  sad('createRecord refuses a $link that is not a CID', async (t) => {
+    // Data model spec: $link holds a CID. Keys starting with $ are reserved for the data model.
+    const s = await t.createAccount('badlink')
+    t.fails(await t.procedure('com.atproto.repo.createRecord', { auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: NOTE, record: { ...note('link'), value: { $link: 'not-a-cid' } } } }), 400)
+  }),
+
   sad('createRecord refuses an invalid collection', async (t) => {
     const s = await t.createAccount('badnsid')
     t.fails(await t.procedure('com.atproto.repo.createRecord', { auth: { bearer: s.accessJwt }, body: { repo: s.did, collection: 'not an nsid', record: { $type: 'not an nsid' } } }), 400)

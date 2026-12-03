@@ -91,7 +91,7 @@ export class OAuth {
   }
 
   /** An XRPC call with a DPoP-bound access token, answering a nonce challenge once. */
-  async xrpc(kind: 'query' | 'procedure', nsid: string, accessToken: string, opts: Step & { body?: unknown; query?: Record<string, string> } = {}, proof: ProofOptions = {}) {
+  async xrpc(kind: 'query' | 'procedure', nsid: string, accessToken: string, opts: Step & { body?: unknown; query?: Record<string, string>; bytes?: { data: Uint8Array; type: string } } = {}, proof: ProofOptions = {}) {
     const htm = kind === 'query' ? 'GET' : 'POST'
     const send = async () => {
       const nonce = proof.nonce === false ? undefined : (proof.nonce ?? this.nonces.get('rs'))

@@ -19,12 +19,11 @@ These areas have no scenarios at all yet:
 
 | Area | Examples |
 | --- | --- |
-| Service proxying | Calls with `atproto-proxy` to an AppView or another service, and a proxy header naming an unknown service. |
 | Firehose limits | `OutdatedCursor`, a consumer too slow to keep up, `#info` frames. |
-| OAuth clients | Confidential clients with `private_key_jwt`, granular permission scopes (`repo:`, `rpc:`, `blob:`), token expiry, `prompt` values. |
-| HTTP itself | A procedure called with GET, a query called with POST, `HEAD` requests, CORS headers. |
-| Records | Floats, oversized records, unusual record keys. |
-| Concurrency | Racing writes, racing account creation. |
+| OAuth clients | Confidential clients with `private_key_jwt`, `include:` permission sets, token expiry, `prompt` values. |
+| HTTP itself | CORS response headers on an actual request, and which headers a preflight allows. |
+| Records | Oversized records, deeply nested values. |
+| Concurrency | Racing account creation. |
 
 A scenario's checks judge every PDS, the Bluesky PDS included, so each check has to come from the spec, a lexicon or an RFC the spec relies on. When the spec is silent, leave it to `--compare`. See [Writing scenarios](docs/scenarios/writing.md).
 
