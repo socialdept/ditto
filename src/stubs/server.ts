@@ -5,7 +5,7 @@
 // Control API, used by the harness:
 //   POST /_stubs                    { services } -> { id, did, url, signingKey }. A service endpoint of "{url}" becomes the
 //                                   stub's URL. signingKey is the hex secp256k1 key of the DID's #atproto method.
-//   PUT  /_stubs/:id/respond        { nsid, status?, body?, delayMs? } sets the answer to one method.
+//   PUT  /_stubs/:id/respond        { nsid, status?, body?, delayMs?, headers? } sets the answer to one method.
 //   PUT  /_stubs/:id/files          { [path]: json } serves files under the stub's URL.
 //   GET  /_stubs/:id/calls          -> { calls } every XRPC call received, oldest first.
 //   GET  /_stubs/:id/info           -> { id, did, url, signingKey, httpsUrl? } for a stub, or for a run service by name.
@@ -24,7 +24,7 @@ import { Secp256k1Keypair } from '@atproto/crypto'
 import { existsSync } from 'node:fs'
 import { registerDid, type StubServices } from './plc.ts'
 
-type Answer = { status: number; body: unknown; delayMs: number }
+type Answer = { status: number; body: unknown; delayMs: number; headers: Record<string, string> }
 type Call = { nsid: string; method: string; query: Record<string, string>; headers: Record<string, string>; body: unknown; at: string }
 type Stub = { did: string; url: string; signingKey: string; doc?: unknown; answers: Map<string, Answer>; files: Map<string, unknown>; calls: Call[] }
 
@@ -63,8 +63,8 @@ async function control(req: Request, parts: string[]): Promise<Response> {
   if (!stub) return json({ error: 'NotFound', message: `No stub ${parts[0]}.` }, 404)
   if (parts[1] === 'info' && req.method === 'GET') return json(info(parts[0]!, stub))
   if (parts[1] === 'respond' && req.method === 'PUT') {
-    const { nsid, status = 200, body = {}, delayMs = 0 } = (await req.json()) as { nsid: string } & Partial<Answer>
-    stub.answers.set(nsid, { status, body, delayMs })
+    const { nsid, status = 200, body = {}, delayMs = 0, headers = {} } = (await req.json()) as { nsid: string } & Partial<Answer>
+    stub.answers.set(nsid, { status, body, delayMs, headers })
     return json({})
   }
   if (parts[1] === 'files' && req.method === 'PUT') {
@@ -99,8 +99,8 @@ async function serve(req: Request, stub: Stub): Promise<Response> {
   stub.calls.push({ nsid, method: req.method, query: Object.fromEntries(url.searchParams), headers: Object.fromEntries(req.headers), body, at: new Date().toISOString() })
   const answer = stub.answers.get(nsid)
   if (answer?.delayMs) await Bun.sleep(answer.delayMs)
-  if (answer) return json(answer.body, answer.status)
-  if (stub.doc) return serviceDefault(stub, nsid)
+  if (answer) return Response.json(answer.body, { status: answer.status, headers: answer.headers })
+  if (stub.doc) return serviceDefault(stub, nsid, req, body)
   if (nsid === 'com.atproto.space.confirmRegistration') return json({ challenge: (body as { challenge?: string } | undefined)?.challenge })
   return json({})
 }
@@ -117,9 +117,25 @@ const SERVICE_ENTRIES: Record<string, Record<string, { type: string }>> = {
  * What a run service answers to a method no scenario set: what the real service would say holding no data. An AppView
  * that indexed nothing has no record to give, and anything else is a method it does not serve.
  */
-function serviceDefault(stub: Stub, nsid: string): Response {
+function serviceDefault(stub: Stub, nsid: string, req: Request, body: unknown): Response {
   if (stub.did === 'did:web:appview.ditto.test' && nsid === 'com.atproto.repo.getRecord') return json({ error: 'RecordNotFound', message: 'Could not locate record' }, 400)
+  // Ozone takes every report and answers with it as filed, under the next id.
+  if (stub.did === 'did:web:ozone.ditto.test' && nsid === 'com.atproto.moderation.createReport') {
+    const input = (body ?? {}) as Record<string, unknown>
+    const reportedBy = issuerOf(req.headers.get('authorization')) ?? 'did:web:unknown.ditto.test'
+    return json({ id: ++reports, reasonType: input.reasonType, ...(input.reason ? { reason: input.reason } : {}), subject: input.subject, reportedBy, createdAt: new Date().toISOString() })
+  }
   return json({ error: 'MethodNotImplemented', message: `${nsid} is not served here.` }, 501)
+}
+
+let reports = 0
+
+const issuerOf = (authorization: string | null) => {
+  try {
+    return JSON.parse(Buffer.from(authorization?.replace(/^Bearer /, '').split('.')[1] ?? '', 'base64url').toString()).iss as string
+  } catch {
+    return undefined
+  }
 }
 
 async function runService(name: string): Promise<Stub> {

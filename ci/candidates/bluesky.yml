@@ -17,7 +17,7 @@ services:
       ditto.implementation: bluesky
       ditto.clock: /clock/candidate
       # Trusts the run's CA and uses the stubs' AppView.
-      ditto.services: tls appview
+      ditto.services: tls appview ozone
     tmpfs: [/data]
     volumes: ['clock:/clock', '${DITTO_TLS_DIR:?}/ca:/ditto-tls:ro']
     environment:
@@ -46,6 +46,10 @@ services:
       # The stubs' AppView stand-in. The PDS stores preferences itself but refuses them without an AppView.
       PDS_BSKY_APP_VIEW_URL: https://appview.ditto.test
       PDS_BSKY_APP_VIEW_DID: did:web:appview.ditto.test
+      PDS_MOD_SERVICE_URL: https://ozone.ditto.test
+      PDS_MOD_SERVICE_DID: did:web:ozone.ditto.test
+      PDS_REPORT_SERVICE_URL: https://ozone.ditto.test
+      PDS_REPORT_SERVICE_DID: did:web:ozone.ditto.test
     depends_on:
       plc: { condition: service_started }
       mailpit: { condition: service_healthy }

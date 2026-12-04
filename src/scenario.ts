@@ -109,8 +109,11 @@ export class Stub {
     return res.json()
   }
 
-  /** Sets what the stub answers to one method. Without it, a method answers 200 with {}. */
-  respond(nsid: string, answer: { status?: number; body?: unknown; delayMs?: number }) {
+  /**
+   * Sets what the stub answers to one method, with response headers if given. Without it, a method answers 200 with {},
+   * or for a run service, what the real service holding no data would.
+   */
+  respond(nsid: string, answer: { status?: number; body?: unknown; delayMs?: number; headers?: Record<string, string> }) {
     return this.control('/respond', { method: 'PUT', body: JSON.stringify({ nsid, ...answer }) })
   }
 
@@ -146,9 +149,14 @@ export type StubCall = { nsid: string; method: string; query: Record<string, str
 
 /** The iss of the bearer token a call carries, without checking its signature, or undefined. */
 export function tokenIssuer(call: StubCall): string | undefined {
+  return tokenClaims(call)?.iss as string | undefined
+}
+
+/** The claims of the bearer token a stub call carried, such as a service auth token's iss, aud and lxm. */
+export function tokenClaims(call: StubCall): Record<string, unknown> | undefined {
   const jwt = /^Bearer (.+)$/.exec(call.headers.authorization ?? '')?.[1]
   try {
-    return JSON.parse(Buffer.from(jwt?.split('.')[1] ?? '', 'base64url').toString()).iss
+    return JSON.parse(Buffer.from(jwt?.split('.')[1] ?? '', 'base64url').toString())
   } catch {
     return undefined
   }

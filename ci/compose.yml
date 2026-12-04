@@ -35,6 +35,10 @@ x-pds-env: &pds-env
   # The stubs' AppView stand-in. The PDS stores preferences itself but refuses them without an AppView.
   PDS_BSKY_APP_VIEW_URL: https://appview.ditto.test
   PDS_BSKY_APP_VIEW_DID: did:web:appview.ditto.test
+  PDS_MOD_SERVICE_URL: https://ozone.ditto.test
+  PDS_MOD_SERVICE_DID: did:web:ozone.ditto.test
+  PDS_REPORT_SERVICE_URL: https://ozone.ditto.test
+  PDS_REPORT_SERVICE_DID: did:web:ozone.ditto.test
   # The spaces migration starts at once, so a moved-in account's KEM key is published while the run waits.
   PDS_SPACES_MIGRATION_JITTER_WINDOW_MS: '0'
   # The run's CA (src/tls.ts), so the PDS reaches the stubs' https hosts, such as appview.ditto.test.
