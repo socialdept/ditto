@@ -14,12 +14,13 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 - **Permission sets.** `oauth.include` publishes permission sets as lexicons, signs in with `include:` scopes, and checks the namespace, wildcard and `inheritAud` rules and that a set that cannot be resolved fails the authorization request.
 - **A firehose verifier.** `src/verify-firehose.ts` checks subscribeRepos frames the way a relay following sync 1.1 does: the commit CAR, the signature, rev order, `since`, `prevData`, the record blocks, `prev` on ops, the size limits, and the inductive check, which inverts each commit's ops on its MST and compares the root with `prevData`. `sync.verify` runs it on an account's whole history, and checks `#identity`, `#account` and that the PDS sends `requestCrawl` to the relay, now set as `PDS_CRAWLERS` on the Bluesky PDSes, labeled `ditto.services: relay`.
 - **Every firehose read is verified.** After a scenario passes, the frames each of its subscriptions received for the accounts it made go through the firehose verifier, so every write suite that reads the firehose checks the commit chain too. `sync.firehose` checks `OutdatedCursor` with the clock.
+- **`--services` for `ditto ci`.** It adds run services to the ones the candidate file's `ditto.services` label lists, for a build set up with a service its candidate file cannot say, with the settings passed in `--env`.
 - **AppView proxying.** `proxy.appview` checks that the `app.bsky` methods a client calls reach the AppView with service auth for each method, and that its errors come back unchanged.
 
 ### Changed
 - **The Bluesky PDSes trust the run's CA**, and their AppView setting now points at a stub that answers. `ditto ci` needs `openssl` on the host.
 - **The run's certificate is valid for 400 days**, so clock scenarios that move a PDS months ahead still trust it.
-- **Upstream Cocoon's file** mounts the CA and sets `SSL_CERT_DIR`, labeled `ditto.services: tls`.
+- **Upstream Cocoon's file** mounts the CA and sets `SSL_CERT_DIR`, uses the run's DNS server, and points `COCOON_RELAYS` at the relay and `COCOON_FALLBACK_PROXY` at the AppView, labeled `ditto.services: tls relay appview dns`.
 
 ## Version 0.2.10
 

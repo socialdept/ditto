@@ -50,6 +50,7 @@ Options:
 ci options:
   --image <image>                The candidate image to test, such as a fork's build
   --env <key=value>              Sets an environment variable on the candidate, such as a fork's own setting. Repeatable
+  --services <names>             Adds run services to the candidate's ditto.services, for a build set up with more. Repeatable
   --logs <file>                  Where a failed run writes every service's log (default reports/<project>.log)
   --keep                         Leave the network running after the run, to look into it`
 
@@ -75,6 +76,7 @@ const { values, positionals } = parseArgs({
     verbose: { type: 'boolean' },
     image: { type: 'string' },
     env: { type: 'string', multiple: true },
+    services: { type: 'string', multiple: true },
     logs: { type: 'string' },
     keep: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
@@ -113,7 +115,19 @@ async function attachExpectations(targets: TargetsFile) {
 }
 
 /** Options the host handles itself, which the run inside the container does not get. */
-const HOST_VALUES = new Set(['--atmos', '--expectations', '--write-expectations', '--image', '--env', '--logs'])
+const HOST_VALUES = new Set(['--atmos', '--expectations', '--write-expectations', '--image', '--env', '--services', '--logs'])
+
+const RUN_SERVICES = ['tls', 'relay', 'ozone', 'appview', 'dns']
+
+/** --services names, added to the candidate's own. */
+function addServices(targets: TargetsFile, names: string[]) {
+  const extra = names.flatMap((n) => n.split(/[\s,]+/)).filter(Boolean)
+  const unknown = extra.filter((n) => !RUN_SERVICES.includes(n))
+  if (unknown.length) throw new Error(`--services takes ${RUN_SERVICES.join(', ')}, got ${unknown.join(', ')}.`)
+  if (!extra.length) return
+  const candidate = targets.targets[0]
+  if (candidate) candidate.services = [...new Set([...(candidate.services ?? []), ...extra])]
+}
 
 /** --env KEY=VALUE pairs, set on the candidate's container. */
 function candidateEnv(pairs: string[]): Record<string, string> {
@@ -322,6 +336,7 @@ async function ci(arg: string | undefined): Promise<number> {
   try {
     net = await up(file, values.image, !!values.compare, candidateEnv(values.env ?? []))
     const targets = await ciTargets(net)
+    addServices(targets, values.services ?? [])
     await attachExpectations(targets)
     return await finish(await inNetwork(net.network, targets, `${net.project}-run`, [`${net.clockVolume}:/clock`]))
   } catch (err) {

@@ -16,11 +16,13 @@ services:
     image: ${DITTO_CANDIDATE_IMAGE:-ghcr.io/haileyok/cocoon@sha256:03dbe591f9c5548384463f2d79102302cd27972583ffeffe963142152a1ad1f3}
     init: true
     hostname: candidate.ditto.test
+    dns: ['${DITTO_DNS_IP:?}']
     networks: { default: { aliases: [candidate.ditto.test] } }
     labels:
       ditto.handle-domain: candidate.ditto.test
-      # SSL_CERT_DIR below adds the run's CA to Go's trusted roots.
-      ditto.services: tls
+      # SSL_CERT_DIR below adds the run's CA to Go's trusted roots. COCOON_RELAYS points at the stubs' relay, and
+      # COCOON_FALLBACK_PROXY sends app.bsky calls to the stubs' AppView. Cocoon has no setting for a moderation service.
+      ditto.services: tls relay appview dns
       # Upstream Cocoon's image carries no .ditto.yml, so this file supplies one with its OAuth sign-in, read only while
       # the default image runs. With --image, the label is empty and ditto reads the build's own /.ditto.yml.
       ditto.expectations: ${DITTO_DEFAULT_IMAGE:+/.ditto.upstream.yml}
@@ -61,6 +63,8 @@ services:
       # Read by builds with the spaces migration, ignored by older ones.
       COCOON_SPACES_MIGRATION_JITTER_WINDOW: 0s
       SSL_CERT_DIR: /etc/ssl/certs:/ditto-tls
+      COCOON_RELAYS: https://relay.ditto.test
+      COCOON_FALLBACK_PROXY: did:web:appview.ditto.test#bsky_appview
     depends_on:
       plc: { condition: service_started }
       mailpit: { condition: service_healthy }
