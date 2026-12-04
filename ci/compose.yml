@@ -14,6 +14,7 @@ x-pds: &pds
   depends_on:
     plc: { condition: service_started }
     mailpit: { condition: service_healthy }
+    stubs: { condition: service_healthy }
   healthcheck:
     <<: *health
     test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:3000/xrpc/_health]
@@ -31,11 +32,13 @@ x-pds-env: &pds-env
   PDS_ADMIN_PASSWORD: ${DITTO_ADMIN_PASSWORD:?}
   PDS_EMAIL_SMTP_URL: smtp://mailpit:1025
   PDS_MODERATION_EMAIL_SMTP_URL: smtp://mailpit:1025
-  # Named, never called: the PDS stores preferences itself but refuses them without an AppView.
+  # The stubs' AppView stand-in. The PDS stores preferences itself but refuses them without an AppView.
   PDS_BSKY_APP_VIEW_URL: https://appview.ditto.test
   PDS_BSKY_APP_VIEW_DID: did:web:appview.ditto.test
   # The spaces migration starts at once, so a moved-in account's KEM key is published while the run waits.
   PDS_SPACES_MIGRATION_JITTER_WINDOW_MS: '0'
+  # The run's CA (src/tls.ts), so the PDS reaches the stubs' https hosts, such as appview.ditto.test.
+  NODE_EXTRA_CA_CERTS: /ditto-tls/ca.pem
 
 services:
   plc-db:
@@ -61,16 +64,17 @@ services:
     image: axllent/mailpit:v1.33.1
     environment: { MP_SMTP_AUTH_ACCEPT_ANY: '1', MP_SMTP_AUTH_ALLOW_INSECURE: '1', MP_MAX_MESSAGES: '5000' }
 
-  # Stand-ins for the services a PDS calls out to (src/stubs/server.ts), each with its own did:plc on the PLC above.
+  # Stand-ins for the services a PDS calls out to (src/stubs/server.ts), each with its own did:plc on the PLC above,
+  # and the run services on https: relay, ozone and appview.ditto.test with did:web identities, and clients.ditto.internal.
   stubs:
     image: oven/bun:1.3.14-alpine
     init: true
     working_dir: /ditto
-    volumes: ['${DITTO_ROOT:?}:/ditto:ro']
+    volumes: ['${DITTO_ROOT:?}:/ditto:ro', '${DITTO_TLS_DIR:?}:/tls:ro']
     command: [bun, src/stubs/server.ts]
     hostname: stubs.ditto.test
-    networks: { default: { aliases: [stubs.ditto.test] } }
-    environment: { PORT: '8080', PLC_URL: 'http://plc:2582', STUBS_HOST: stubs.ditto.test }
+    networks: { default: { aliases: [stubs.ditto.test, relay.ditto.test, ozone.ditto.test, appview.ditto.test, clients.ditto.internal] } }
+    environment: { PORT: '8080', PLC_URL: 'http://plc:2582', STUBS_HOST: stubs.ditto.test, TLS_DIR: /tls }
     depends_on:
       plc: { condition: service_started }
     healthcheck:
@@ -85,7 +89,7 @@ services:
     hostname: ref.ditto.test
     networks: { default: { aliases: [ref.ditto.test] } }
     tmpfs: [/data]
-    volumes: ['clock:/clock']
+    volumes: ['clock:/clock', '${DITTO_TLS_DIR:?}/ca:/ditto-tls:ro']
     environment:
       <<: *pds-env
       FAKETIME_TIMESTAMP_FILE: /clock/ref
@@ -103,6 +107,7 @@ services:
     hostname: partner.ditto.test
     networks: { default: { aliases: [partner.ditto.test] } }
     tmpfs: [/data]
+    volumes: ['${DITTO_TLS_DIR:?}/ca:/ditto-tls:ro']
     environment:
       <<: *pds-env
       PDS_HOSTNAME: partner.ditto.test

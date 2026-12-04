@@ -8,20 +8,37 @@
 //   PUT  /_stubs/:id/respond        { nsid, status?, body?, delayMs? } sets the answer to one method.
 //   PUT  /_stubs/:id/files          { [path]: json } serves files under the stub's URL.
 //   GET  /_stubs/:id/calls          -> { calls } every XRPC call received, oldest first.
+//   GET  /_stubs/:id/info           -> { id, did, url, signingKey, httpsUrl? } for a stub, or for a run service by name.
+//
+// With a TLS directory (see src/tls.ts), the stubs also serve https on port 443:
+//   - Run services, made once at start with fixed names and did:web identities PDSes can be configured with before
+//     they start: relay.ditto.test, ozone.ditto.test and appview.ditto.test. Each serves its DID document at
+//     /.well-known/did.json and records XRPC calls like any stub, under the id of its name. A
+//     method no scenario set answers as the real service holding no data would, see serviceDefault.
+//   - clients.ditto.internal, where every stub's files are also served under /<id>/, so OAuth clients can have an https
+//     client_id without a port. Such a stub's info carries it as httpsUrl.
 // Each stub listens on a port of its own, since a PDS keeps only the origin of a service endpoint. A method with no answer set returns 200 with {}, except confirmRegistration, which
 // returns the challenge it was sent, as a syncer does.
 
+import { Secp256k1Keypair } from '@atproto/crypto'
+import { existsSync } from 'node:fs'
 import { registerDid, type StubServices } from './plc.ts'
 
 type Answer = { status: number; body: unknown; delayMs: number }
 type Call = { nsid: string; method: string; query: Record<string, string>; headers: Record<string, string>; body: unknown; at: string }
-type Stub = { did: string; url: string; answers: Map<string, Answer>; files: Map<string, unknown>; calls: Call[] }
+type Stub = { did: string; url: string; signingKey: string; doc?: unknown; answers: Map<string, Answer>; files: Map<string, unknown>; calls: Call[] }
 
 const PORT = Number(process.env.PORT ?? 8080)
 const PLC = process.env.PLC_URL ?? 'http://plc:2582'
 /** The host PDSes reach the stubs at. Each stub adds its own port. */
 const PUBLIC_HOST = process.env.STUBS_HOST ?? 'stubs.ditto.test'
 let nextPort = PORT + 1
+/** The certificate and key from src/tls.ts. Without them the stubs serve plain http only. */
+const TLS_DIR = process.env.TLS_DIR ?? '/tls'
+const TLS = existsSync(`${TLS_DIR}/server/cert.pem`)
+// OAuth refuses a client_id on .test, .local and similar as a local hostname. .internal is reserved for private
+// networks too, so it never reaches a real host, but is not on that list.
+const CLIENTS_HOST = 'clients.ditto.internal'
 
 const stubs = new Map<string, Stub>()
 
@@ -35,15 +52,16 @@ async function control(req: Request, parts: string[]): Promise<Response> {
     const url = `http://${PUBLIC_HOST}:${port}`
     const resolved = Object.fromEntries(Object.entries(services).map(([k, s]) => [k, { ...s, endpoint: s.endpoint.replace('{url}', url) }]))
     const { did, key } = await registerDid(PLC, resolved)
-    const stub: Stub = { did, url, answers: new Map(), files: new Map(), calls: [] }
+    const stub: Stub = { did, url, signingKey: Buffer.from(await key.export()).toString('hex'), answers: new Map(), files: new Map(), calls: [] }
     stubs.set(id, stub)
     // A slow answer has to outlast the PDS's own timeouts, such as checkAccess's 10 seconds.
     Bun.serve({ port, idleTimeout: 60, fetch: (req) => serve(req, stub).catch(failed) })
-    return json({ id, did, url, signingKey: Buffer.from(await key.export()).toString('hex') })
+    return json(info(id, stub))
   }
-  if (parts[0] === 'health') return json({ ok: true })
+  if (parts[0] === 'health') return json({ ok: true, tls: TLS })
   const stub = stubs.get(parts[0] ?? '')
   if (!stub) return json({ error: 'NotFound', message: `No stub ${parts[0]}.` }, 404)
+  if (parts[1] === 'info' && req.method === 'GET') return json(info(parts[0]!, stub))
   if (parts[1] === 'respond' && req.method === 'PUT') {
     const { nsid, status = 200, body = {}, delayMs = 0 } = (await req.json()) as { nsid: string } & Partial<Answer>
     stub.answers.set(nsid, { status, body, delayMs })
@@ -57,10 +75,16 @@ async function control(req: Request, parts: string[]): Promise<Response> {
   return json({ error: 'NotFound' }, 404)
 }
 
+function info(id: string, stub: Stub) {
+  const httpsUrl = TLS && !RUN_SERVICES.includes(id) ? `https://${CLIENTS_HOST}/${id}` : undefined
+  return { id, did: stub.did, url: stub.url, signingKey: stub.signingKey, ...(httpsUrl ? { httpsUrl } : {}) }
+}
+
 const failed = (err: unknown) => json({ error: 'InternalServerError', message: err instanceof Error ? err.message : String(err) }, 500)
 
 async function serve(req: Request, stub: Stub): Promise<Response> {
   const rest = new URL(req.url).pathname.replace(/^\//, '')
+  if (rest === '.well-known/did.json' && stub.doc) return json(stub.doc)
   if (!rest.startsWith('xrpc/')) {
     const file = stub.files.get(rest)
     return file === undefined ? json({ error: 'NotFound' }, 404) : json(file)
@@ -76,8 +100,64 @@ async function serve(req: Request, stub: Stub): Promise<Response> {
   const answer = stub.answers.get(nsid)
   if (answer?.delayMs) await Bun.sleep(answer.delayMs)
   if (answer) return json(answer.body, answer.status)
+  if (stub.doc) return serviceDefault(stub, nsid)
   if (nsid === 'com.atproto.space.confirmRegistration') return json({ challenge: (body as { challenge?: string } | undefined)?.challenge })
   return json({})
+}
+
+/** The run services, made at start so their names and DIDs can be set on a PDS before it starts. */
+const RUN_SERVICES = ['relay', 'ozone', 'appview']
+const SERVICE_ENTRIES: Record<string, Record<string, { type: string }>> = {
+  relay: {},
+  ozone: { atproto_labeler: { type: 'AtprotoLabeler' } },
+  appview: { bsky_appview: { type: 'BskyAppView' }, bsky_notif: { type: 'BskyNotificationService' } },
+}
+
+/**
+ * What a run service answers to a method no scenario set: what the real service would say holding no data. An AppView
+ * that indexed nothing has no record to give, and anything else is a method it does not serve.
+ */
+function serviceDefault(stub: Stub, nsid: string): Response {
+  if (stub.did === 'did:web:appview.ditto.test' && nsid === 'com.atproto.repo.getRecord') return json({ error: 'RecordNotFound', message: 'Could not locate record' }, 400)
+  return json({ error: 'MethodNotImplemented', message: `${nsid} is not served here.` }, 501)
+}
+
+async function runService(name: string): Promise<Stub> {
+  const host = `${name}.ditto.test`
+  const did = `did:web:${host}`
+  const url = `https://${host}`
+  const key = await Secp256k1Keypair.create({ exportable: true })
+  const doc = {
+    '@context': ['https://www.w3.org/ns/did/v1', 'https://w3id.org/security/multikey/v1', 'https://w3id.org/security/suites/secp256k1-2019/v1'],
+    id: did,
+    verificationMethod: [{ id: `${did}#atproto`, type: 'Multikey', controller: did, publicKeyMultibase: key.did().replace('did:key:', '') }],
+    service: Object.entries(SERVICE_ENTRIES[name] ?? {}).map(([id, { type }]) => ({ id: `#${id}`, type, serviceEndpoint: url })),
+  }
+  return { did, url, doc, signingKey: Buffer.from(await key.export()).toString('hex'), answers: new Map(), files: new Map(), calls: [] }
+}
+
+if (TLS) {
+  for (const name of RUN_SERVICES) stubs.set(name, await runService(name))
+  Bun.serve({
+    port: 443,
+    idleTimeout: 60,
+    tls: { cert: Bun.file(`${TLS_DIR}/server/cert.pem`), key: Bun.file(`${TLS_DIR}/server/key.pem`) },
+    fetch(req) {
+      const host = (req.headers.get('host') ?? '').replace(/:\d+$/, '')
+      if (host === CLIENTS_HOST) {
+        // https://clients.ditto.internal/<id>/<path> is stub <id>'s file or method at <path>.
+        const url = new URL(req.url)
+        const [id, ...rest] = url.pathname.split('/').filter(Boolean)
+        const stub = stubs.get(id ?? '')
+        if (!stub || RUN_SERVICES.includes(id!)) return json({ error: 'NotFound' }, 404)
+        url.pathname = `/${rest.join('/')}`
+        return serve(new Request(url.toString(), req), stub).catch(failed)
+      }
+      const stub = stubs.get(host.replace(/\.ditto\.test$/, ''))
+      if (!stub || !RUN_SERVICES.includes(host.replace(/\.ditto\.test$/, ''))) return json({ error: 'NotFound', message: `No service at ${host}.` }, 404)
+      return serve(req, stub).catch(failed)
+    },
+  })
 }
 
 Bun.serve({
@@ -88,4 +168,4 @@ Bun.serve({
     return control(req, path.slice(1)).catch(failed)
   },
 })
-console.log(`Stub control on ${PORT}, stubs on ${PUBLIC_HOST} from port ${PORT + 1}`)
+console.log(`Stub control on ${PORT}, stubs on ${PUBLIC_HOST} from port ${PORT + 1}${TLS ? `, https on 443 for ${RUN_SERVICES.join(', ')} and clients` : ''}`)

@@ -16,8 +16,10 @@ services:
       ditto.handle-domain: candidate.ditto.test
       ditto.implementation: bluesky
       ditto.clock: /clock/candidate
+      # Trusts the run's CA and uses the stubs' AppView.
+      ditto.services: tls appview
     tmpfs: [/data]
-    volumes: ['clock:/clock']
+    volumes: ['clock:/clock', '${DITTO_TLS_DIR:?}/ca:/ditto-tls:ro']
     environment:
       LOG_LEVEL: warn
       PDS_PORT: '3000'
@@ -40,12 +42,14 @@ services:
       PDS_MODERATION_EMAIL_ADDRESS: moderation@ditto.test
       PDS_SPACES_MIGRATION_JITTER_WINDOW_MS: '0'
       FAKETIME_TIMESTAMP_FILE: /clock/candidate
-      # Named, never called: the PDS stores preferences itself but refuses them without an AppView.
+      NODE_EXTRA_CA_CERTS: /ditto-tls/ca.pem
+      # The stubs' AppView stand-in. The PDS stores preferences itself but refuses them without an AppView.
       PDS_BSKY_APP_VIEW_URL: https://appview.ditto.test
       PDS_BSKY_APP_VIEW_DID: did:web:appview.ditto.test
     depends_on:
       plc: { condition: service_started }
       mailpit: { condition: service_healthy }
+      stubs: { condition: service_healthy }
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:3000/xrpc/_health]
       interval: 60s
