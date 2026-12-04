@@ -64,7 +64,7 @@ export function subnet(rand = Math.random) {
 }
 
 /** The run services the network's Bluesky PDSes are set up with, as in ci/compose.yml. */
-const BLUESKY_SERVICES = ['tls', 'appview', 'ozone', 'dns', 'relay']
+const BLUESKY_SERVICES = ['tls', 'appview', 'ozone', 'reports', 'dns', 'relay']
 
 /** The implementations `ditto ci` can start to compare with. */
 export const COMPARABLE = ['bluesky']

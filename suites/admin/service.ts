@@ -236,4 +236,21 @@ export default suite('admin.service', [
     },
     needs,
   ),
+
+  happy(
+    "a token signed with the moderation service's new key works after it rotates, and the old key stops working",
+    async (t) => {
+      // A PDS caches the service's DID document, so the first token with the new key fails against the cached key. The
+      // reference then fetches the document again before refusing. This runs alone, since every scenario shares Ozone.
+      const mod = await moderator(t)
+      const s = await t.createAccount('svcrotate')
+      t.ok(await t.query(STATUS, { label: 'getSubjectStatus with the current key', auth: await mod.auth(STATUS), query: { did: s.did } }))
+      const old = mod.ozone.signingKey
+      await mod.ozone.rotateKey()
+      t.ok(await t.query(STATUS, { label: 'getSubjectStatus with the new key', auth: await mod.auth(STATUS), query: { did: s.did } }))
+      const stale = await mod.ozone.serviceAuth(mod.aud, STATUS, { signingKey: old })
+      t.fails(await t.query(STATUS, { label: 'getSubjectStatus with the old key', auth: { bearer: stale }, query: { did: s.did } }), 401)
+    },
+    { ...needs, alone: true },
+  ),
 ])

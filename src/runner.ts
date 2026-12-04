@@ -186,8 +186,9 @@ export async function run(
   const runId = Math.random().toString(36).slice(2, 6)
   const results: ScenarioResult[] = new Array(scenarios.length)
   const base = opts.compareWith
-  // Scenarios that move a clock run last and one at a time: a jump in time would reach anything running beside them.
-  const moves = (s: Scenario) => s.needs?.includes('clock') ?? false
+  // Scenarios that move a clock run last and one at a time: a jump in time would reach anything running beside them. So
+  // do scenarios marked alone, which change something every scenario shares.
+  const moves = (s: Scenario) => (s.needs?.includes('clock') || s.alone) ?? false
   const indexes = scenarios.map((_, i) => i)
   const timed = indexes.filter((i) => moves(scenarios[i]!))
   const queue = indexes.filter((i) => !moves(scenarios[i]!))
@@ -206,7 +207,9 @@ export async function run(
       const skips = entries.map((list) => list.find((e) => e.status === 'skip'))
       skips.forEach((s) => s && used.add(s))
       const running = targets.filter((_, n) => !skips[n])
-      const runs = await Promise.all(running.map((t) => runOne(scenario, t, tag, opts.partner)))
+      const runs: Awaited<ReturnType<typeof runOne>>[] = []
+      if (scenario.alone) for (const t of running) runs.push(await runOne(scenario, t, tag, opts.partner))
+      else runs.push(...(await Promise.all(running.map((t) => runOne(scenario, t, tag, opts.partner)))))
       const baseRun = base ? runs[running.indexOf(base)] : undefined
       results[i] = {
         id: scenario.id,

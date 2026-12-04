@@ -10,6 +10,7 @@
 //   GET  /_stubs/:id/calls          -> { calls } every XRPC call received, oldest first.
 //   GET  /_stubs/:id/info           -> { id, did, url, signingKey, labelKey?, httpsUrl? } for a stub, or for a run service by
 //                                   name. labelKey is the hex key of the moderation service's #atproto_label method.
+//   POST /_stubs/:id/rotate         gives a run service a new #atproto key in its did:web document -> info.
 //   PUT  /_stubs/:id/records        { collection, rkey, record } writes a record to the stub's own repo, signed with its
 //                                   DID's key. The stub then answers com.atproto.sync.getRecord for it with a proof.
 //   PUT  /_stubs/dns                { name, values } sets the TXT values of a name on the run's DNS server, see dns.ts.
@@ -90,6 +91,11 @@ async function control(req: Request, parts: string[]): Promise<Response> {
     return json({})
   }
   if (parts[1] === 'calls' && req.method === 'GET') return json({ calls: stub.calls })
+  if (parts[1] === 'rotate' && req.method === 'POST') {
+    if (!RUN_SERVICES.includes(parts[0]!)) return json({ error: 'InvalidRequest', message: 'Only a run service, with a did:web, rotates its key here.' }, 400)
+    await rotate(stub)
+    return json(info(parts[0]!, stub))
+  }
   if (parts[1] === 'records' && req.method === 'PUT') {
     if (!stub.key) return json({ error: 'InvalidRequest', message: 'Only a stub with a did:plc keeps a repo.' }, 400)
     const { collection, rkey, record } = (await req.json()) as { collection: string; rkey: string; record: Record<string, unknown> }
@@ -139,10 +145,12 @@ async function syncRecord(stub: Stub, query: URLSearchParams): Promise<Response>
 }
 
 /** The run services, made at start so their names and DIDs can be set on a PDS before it starts. */
-const RUN_SERVICES = ['relay', 'ozone', 'appview']
+const RUN_SERVICES = ['relay', 'ozone', 'reports', 'appview']
 const SERVICE_ENTRIES: Record<string, Record<string, { type: string }>> = {
   relay: {},
   ozone: { atproto_labeler: { type: 'AtprotoLabeler' } },
+  // A report service separate from the moderation service, as the reference's PDS_REPORT_SERVICE_* can name one.
+  reports: { atproto_labeler: { type: 'AtprotoLabeler' } },
   appview: { bsky_appview: { type: 'BskyAppView' }, bsky_notif: { type: 'BskyNotificationService' } },
 }
 
@@ -154,8 +162,8 @@ function serviceDefault(stub: Stub, nsid: string, req: Request, body: unknown): 
   // The relay takes every crawl request, as a relay does for a host it is willing to crawl.
   if (stub.did === 'did:web:relay.ditto.test' && nsid === 'com.atproto.sync.requestCrawl') return json({})
   if (stub.did === 'did:web:appview.ditto.test' && nsid === 'com.atproto.repo.getRecord') return json({ error: 'RecordNotFound', message: 'Could not locate record' }, 400)
-  // Ozone takes every report and answers with it as filed, under the next id.
-  if (stub.did === 'did:web:ozone.ditto.test' && nsid === 'com.atproto.moderation.createReport') {
+  // Ozone and the report service take every report and answer with it as filed, under the next id.
+  if ((stub.did === 'did:web:ozone.ditto.test' || stub.did === 'did:web:reports.ditto.test') && nsid === 'com.atproto.moderation.createReport') {
     const input = (body ?? {}) as Record<string, unknown>
     const reportedBy = issuerOf(req.headers.get('authorization')) ?? 'did:web:unknown.ditto.test'
     return json({ id: ++reports, reasonType: input.reasonType, ...(input.reason ? { reason: input.reason } : {}), subject: input.subject, reportedBy, createdAt: new Date().toISOString() })
@@ -171,6 +179,15 @@ const issuerOf = (authorization: string | null) => {
   } catch {
     return undefined
   }
+}
+
+/** Replaces a run service's #atproto key in its did:web document. */
+async function rotate(stub: Stub) {
+  const key = await Secp256k1Keypair.create({ exportable: true })
+  const doc = stub.doc as { verificationMethod: { id: string; publicKeyMultibase: string }[] }
+  const method = doc.verificationMethod.find((m) => m.id === `${stub.did}#atproto`)!
+  method.publicKeyMultibase = key.did().replace('did:key:', '')
+  stub.signingKey = Buffer.from(await key.export()).toString('hex')
 }
 
 async function runService(name: string): Promise<Stub> {
