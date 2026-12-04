@@ -30,7 +30,7 @@ Some services a PDS calls are set in its settings before it starts, such as its 
 | --- | --- | --- |
 | `appview.ditto.test` | `did:web:appview.ditto.test` | The AppView, with `#bsky_appview` and `#bsky_notif` services. A method no scenario set answers 501, and `getRecord` answers 400 `RecordNotFound`. |
 | `ozone.ditto.test` | `did:web:ozone.ditto.test` | A moderation and report service, with an `#atproto_labeler` service. It accepts every `createReport` and answers with the report under the next id. |
-| `relay.ditto.test` | `did:web:relay.ditto.test` | A relay the PDS asks to crawl it. |
+| `relay.ditto.test` | `did:web:relay.ditto.test` | A relay the PDS asks to crawl it, set as `PDS_CRAWLERS`. It answers every `requestCrawl` with 200. |
 | `clients.ditto.internal` | none | OAuth client metadata, under a path per stub. OAuth refuses a `client_id` on `.test` as a local hostname, and `.internal` is reserved for private networks. |
 
 Each run makes a new certificate authority with the host's `openssl` (see [`src/tls.ts`](../../src/tls.ts)) and mounts its certificate as `/ditto-tls/ca.pem` wherever the candidate file mounts it. A Node PDS trusts it with `NODE_EXTRA_CA_CERTS=/ditto-tls/ca.pem`, and a Go PDS with `SSL_CERT_DIR=/etc/ssl/certs:/ditto-tls`, which adds it to the system roots. Then label the candidate `ditto.services: tls`, and add each service its settings point at, as `ci/candidates/bluesky.yml` does with `appview` (`PDS_BSKY_APP_VIEW_*`) and `ozone` (`PDS_MOD_SERVICE_*` and `PDS_REPORT_SERVICE_*`). A PDS that refuses private addresses cannot reach these hosts, the same as the other stubs.
