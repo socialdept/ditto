@@ -5,7 +5,7 @@
 ditto needs [Bun](https://bun.sh) and Docker, and `ditto ci` also needs `openssl`, which macOS and most Linux systems include. Clone a release of the repository and install the dependencies:
 
 ```sh
-git clone --branch v0.2.10 https://github.com/socialdept/ditto.git
+git clone --branch v0.2.11 https://github.com/socialdept/ditto.git
 cd ditto
 bun install
 ```
