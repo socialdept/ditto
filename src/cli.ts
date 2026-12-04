@@ -117,7 +117,7 @@ async function attachExpectations(targets: TargetsFile) {
 /** Options the host handles itself, which the run inside the container does not get. */
 const HOST_VALUES = new Set(['--atmos', '--expectations', '--write-expectations', '--image', '--env', '--services', '--logs'])
 
-const RUN_SERVICES = ['tls', 'relay', 'ozone', 'reports', 'appview', 'dns']
+const RUN_SERVICES = ['tls', 'relay', 'ozone', 'reports', 'appview', 'dns', 'ratelimits']
 
 /** --services names, added to the candidate's own. */
 function addServices(targets: TargetsFile, names: string[]) {
