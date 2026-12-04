@@ -100,6 +100,19 @@ export default suite('server.identity', [
     t.fails(await t.procedure('com.atproto.identity.updateHandle', { auth: { bearer: s.accessJwt }, body: { handle: 'not a handle' } }), 400)
   }),
 
+  happy('reserveSigningKey keeps one key for each DID', async (t) => {
+    const did = unusedDid(t, 'sigreserve')
+    const first = t.ok(await t.procedure('com.atproto.server.reserveSigningKey', { label: 'reserveSigningKey for a DID', body: { did }, ignore: ['signingKey'] }))
+    const key = first.body.signingKey as string
+    t.check(typeof key === 'string' && key.startsWith('did:key:zQ3s'), `reserveSigningKey gave ${key}, not a secp256k1 did:key.`)
+    const again = t.ok(await t.procedure('com.atproto.server.reserveSigningKey', { label: 'reserveSigningKey for the same DID again', body: { did }, ignore: ['signingKey'] }))
+    t.check(again.body.signingKey === key, `The second reservation gave ${again.body.signingKey}, the first ${key}.`)
+    const a = t.ok(await t.procedure('com.atproto.server.reserveSigningKey', { label: 'reserveSigningKey without a DID', body: {}, ignore: ['signingKey'] }))
+    const b = t.ok(await t.procedure('com.atproto.server.reserveSigningKey', { label: 'reserveSigningKey without a DID again', body: {}, ignore: ['signingKey'] }))
+    const keys = new Set([key, a.body.signingKey, b.body.signingKey])
+    t.check(keys.size === 3, 'A reservation without a DID gave a key that was already handed out.')
+  }),
+
   happy('reserveKemKey keeps one key for each DID', async (t) => {
     const did = unusedDid(t, 'kemreserve')
     const first = t.ok(await t.procedure('com.atproto.server.reserveKemKey', { label: 'reserveKemKey for a DID', body: { did }, ignore: ['kemKey'] }))

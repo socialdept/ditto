@@ -57,6 +57,39 @@ export default suite('proxy.appview', [
     needs,
   ),
 
+  happy(
+    'resolveDid, resolveIdentity, refreshIdentity and checkHandleAvailability go to the AppView with service auth',
+    async (t) => {
+      const appview = await t.service('appview')
+      const s = await t.createAccount('avidentity')
+      const auth = { bearer: s.accessJwt }
+      // The AppView answers about its own DID, the same on every target, since each method's answer is shared.
+      const didDoc = { id: appview.did }
+      const identity = { did: appview.did, handle: 'handle.invalid', didDoc }
+      const handle = t.handle('avfree')
+      const calls: [kind: 'query' | 'procedure', nsid: string, input: Record<string, string>, body: unknown][] = [
+        ['query', 'com.atproto.identity.resolveDid', { did: appview.did }, { didDoc }],
+        ['query', 'com.atproto.identity.resolveIdentity', { identifier: appview.did }, identity],
+        ['procedure', 'com.atproto.identity.refreshIdentity', { identifier: appview.did }, identity],
+        ['query', 'com.atproto.temp.checkHandleAvailability', { handle }, { handle: 'avfree.invalid', result: { $type: 'com.atproto.temp.checkHandleAvailability#resultAvailable' } }],
+      ]
+      for (const [kind, nsid, input, body] of calls) {
+        await appview.respond(nsid, { body })
+        const res = kind === 'query' ? await t.query(nsid, { auth, query: input }) : await t.procedure(nsid, { auth, body: input })
+        t.ok(res)
+        const [call] = await appview.calls(nsid, { iss: s.did })
+        if (!call) {
+          t.check(false, `${nsid} did not reach the AppView.`)
+          continue
+        }
+        const claims = tokenClaims(call)
+        t.check(claims?.aud === appview.did, `${nsid}: the service auth token's aud is ${claims?.aud}.`)
+        t.check(claims?.lxm === nsid, `${nsid}: the service auth token's lxm is ${claims?.lxm}.`)
+      }
+    },
+    needs,
+  ),
+
   sad(
     'an error from the AppView reaches the caller with its status and name',
     async (t) => {
