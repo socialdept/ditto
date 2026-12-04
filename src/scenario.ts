@@ -22,7 +22,7 @@ export const emailDomain = (target: string) => `${target}.ditto-mail.test`
 /** How long ditto waits after moving a clock. A PDS reading its clock file on a timer must read it at least this often. */
 export const CLOCK_SETTLE_MS = 100
 
-export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth' | 'stubs' | 'clock' | 'tls' | 'relay' | 'ozone' | 'appview' | 'dns'
+export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth' | 'stubs' | 'clock' | 'tls' | 'relay' | 'ozone' | 'reports' | 'appview' | 'dns'
 
 export type Scenario = {
   /** Stable id used by .ditto.yml, the suite name plus a slug of the title unless given. */
@@ -31,6 +31,11 @@ export type Scenario = {
   title: string
   kind: Kind
   needs?: Need[]
+  /**
+   * Runs after the others, one at a time and on one target at a time, for a scenario that changes something they all
+   * share, such as a run service's key.
+   */
+  alone?: boolean
   run: (t: Context) => Promise<void>
 }
 
@@ -72,36 +77,49 @@ export class Stub {
   readonly did: string
   /** The address the PDS reaches the stub at. XRPC calls go to {url}/xrpc/{nsid}, files to {url}/{path}. */
   readonly url: string
-  /** The hex secp256k1 key behind the DID's #atproto method, for signing as the stub's DID. */
-  readonly signingKey: string
+  /** The hex secp256k1 key behind the DID's #atproto method, for signing as the stub's DID. rotateKey changes it. */
+  signingKey: string
   /**
    * The stub's files on https without a port, https://clients.ditto.internal/<id>, for an OAuth client_id. Set only when the
    * stubs serve https.
    */
   readonly httpsUrl?: string
+  /** The hex secp256k1 key behind the DID's #atproto_label method, which only the moderation service has. */
+  readonly labelKey?: string
 
   constructor(
     private base: string,
-    info: { id: string; did: string; url: string; signingKey: string; httpsUrl?: string },
+    info: { id: string; did: string; url: string; signingKey: string; labelKey?: string; httpsUrl?: string },
   ) {
     this.id = info.id
     this.did = info.did
     this.url = info.url
     this.signingKey = info.signingKey
+    this.labelKey = info.labelKey
     this.httpsUrl = info.httpsUrl
   }
 
   /**
    * A service auth token from the stub's DID, signed with its #atproto key as a PDS would issue one for an account, or
-   * with `signingKey` in its place to forge one.
+   * with `signingKey` in its place to forge one. `iss` replaces the stub's DID as the issuer, such as
+   * `<did>#atproto_labeler`. A null `lxm` leaves the claim out.
    */
-  async serviceAuth(aud: string, lxm: string, opts: { expiresInSec?: number; signingKey?: string } = {}): Promise<string> {
+  async serviceAuth(aud: string, lxm: string | null, opts: { expiresInSec?: number; signingKey?: string; iss?: string } = {}): Promise<string> {
     const expiresInSec = opts.expiresInSec ?? 60
     const key = await Secp256k1Keypair.import(opts.signingKey ?? this.signingKey)
     const now = Math.floor(Date.now() / 1000)
     const part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
-    const input = `${part({ typ: 'JWT', alg: 'ES256K' })}.${part({ iss: this.did, aud, lxm, iat: now, exp: now + expiresInSec, jti: crypto.randomUUID() })}`
+    const input = `${part({ typ: 'JWT', alg: 'ES256K' })}.${part({ iss: opts.iss ?? this.did, aud, ...(lxm === null ? {} : { lxm }), iat: now, exp: now + expiresInSec, jti: crypto.randomUUID() })}`
     return `${input}.${Buffer.from(await key.sign(new TextEncoder().encode(input))).toString('base64url')}`
+  }
+
+  /**
+   * Gives a run service a new #atproto key in its did:web document, and signs with it from then on. The old key no
+   * longer verifies. Every scenario shares a run service, so a scenario that rotates one runs `alone`.
+   */
+  async rotateKey(): Promise<void> {
+    const info = (await this.control('/rotate', { method: 'POST' })) as { signingKey: string }
+    this.signingKey = info.signingKey
   }
 
   private async control(path: string, init?: RequestInit) {
@@ -172,8 +190,8 @@ export function tokenClaims(call: StubCall): Record<string, unknown> | undefined
   }
 }
 
-/** A run service the stubs start once, with a fixed name and did:web: relay, ozone or appview.ditto.test. */
-export type RunService = 'relay' | 'ozone' | 'appview'
+/** A run service the stubs start once, with a fixed name and did:web: relay, ozone, reports or appview.ditto.test. */
+export type RunService = 'relay' | 'ozone' | 'reports' | 'appview'
 
 /** Thrown by `skip`: the scenario cannot run on this target, for the reason given. */
 export class ScenarioSkipped extends Error {}
