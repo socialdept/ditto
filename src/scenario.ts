@@ -21,7 +21,7 @@ export const emailDomain = (target: string) => `${target}.ditto-mail.test`
 /** How long ditto waits after moving a clock. A PDS reading its clock file on a timer must read it at least this often. */
 export const CLOCK_SETTLE_MS = 100
 
-export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth' | 'stubs' | 'clock' | 'tls' | 'relay' | 'ozone' | 'appview'
+export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth' | 'stubs' | 'clock' | 'tls' | 'relay' | 'ozone' | 'appview' | 'dns'
 
 export type Scenario = {
   /** Stable id used by .ditto.yml, the suite name plus a slug of the title unless given. */
@@ -115,6 +115,15 @@ export class Stub {
    */
   respond(nsid: string, answer: { status?: number; body?: unknown; delayMs?: number; headers?: Record<string, string> }) {
     return this.control('/respond', { method: 'PUT', body: JSON.stringify({ nsid, ...answer }) })
+  }
+
+  /**
+   * Writes a record to the stub's own repo, signed with its DID's key. The stub then answers com.atproto.sync.getRecord
+   * for it with a proof, as a PDS hosting the DID would. Give the stub an atproto_pds service at "{url}" so its DID
+   * document points there.
+   */
+  putRecord(collection: string, rkey: string, record: Record<string, unknown>) {
+    return this.control('/records', { method: 'PUT', body: JSON.stringify({ collection, rkey, record }) })
   }
 
   /** Serves JSON files under the stub's URL, such as OAuth client metadata and its JWKS. */
@@ -417,6 +426,17 @@ export class Context {
     const res = await fetch(`${base}/_stubs/${name}/info`)
     if (!res.ok) throw new ExpectationFailed(`The stubs have no ${name} service, which needs the stubs to serve https: ${res.status} ${await res.text()}`)
     return new Stub(base, (await res.json()) as ConstructorParameters<typeof Stub>[1])
+  }
+
+  /**
+   * Sets the TXT values of a name on the run's DNS server, which PDSes with the `dns` run service look names up on. The
+   * server is shared by every scenario running at once, so use a name no other scenario uses. An empty list removes it.
+   */
+  async txt(name: string, values: string[]) {
+    const base = this.target.stubs
+    if (!base) throw new ExpectationFailed(`${this.target.name} has no stub services configured.`)
+    const res = await fetch(`${base}/_stubs/dns`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, values }) })
+    if (!res.ok) throw new ExpectationFailed(`The DNS server refused ${name}: ${res.status} ${await res.text()}`)
   }
 
   /**

@@ -10,14 +10,15 @@ services:
       args: { PDS_IMAGE: '${DITTO_CANDIDATE_IMAGE:-ghcr.io/bluesky-social/pds:0.4.600@sha256:56a265473c54e76aa69902f73a6ec6eb44d90b49a40526a725bcf69ec3e22f93}' }
     init: true
     hostname: candidate.ditto.test
+    dns: ['${DITTO_DNS_IP:?}']
     networks: { default: { aliases: [candidate.ditto.test] } }
     labels:
       ditto.name: bluesky
       ditto.handle-domain: candidate.ditto.test
       ditto.implementation: bluesky
       ditto.clock: /clock/candidate
-      # Trusts the run's CA and uses the stubs' AppView.
-      ditto.services: tls appview ozone
+      # Trusts the run's CA, uses the stubs' AppView and moderation service, and looks names up on the stubs' DNS server.
+      ditto.services: tls appview ozone dns
     tmpfs: [/data]
     volumes: ['clock:/clock', '${DITTO_TLS_DIR:?}/ca:/ditto-tls:ro']
     environment:

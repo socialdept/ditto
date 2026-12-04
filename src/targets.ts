@@ -21,8 +21,9 @@ export type Target = {
   /** The stub services this PDS can reach (src/stubs/server.ts), for scenarios that need a service to call out to. */
   stubs?: string
   /**
-   * The run services this PDS is set up with (src/stubs/server.ts): tls when it trusts the run's CA, and relay, ozone or
-   * appview when its settings point at that service. Scenarios that need one skip a PDS without it.
+   * The run services this PDS is set up with (src/stubs/server.ts): tls when it trusts the run's CA, relay, ozone or
+   * appview when its settings point at that service, and dns when it looks names up on the stubs' DNS server. Scenarios
+   * that need one skip a PDS without it.
    */
   services?: string[]
   /** The mail catcher this PDS sends to, for flows that email a code. Its API's base URL. */

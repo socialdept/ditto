@@ -9,6 +9,10 @@
 //   PUT  /_stubs/:id/files          { [path]: json } serves files under the stub's URL.
 //   GET  /_stubs/:id/calls          -> { calls } every XRPC call received, oldest first.
 //   GET  /_stubs/:id/info           -> { id, did, url, signingKey, httpsUrl? } for a stub, or for a run service by name.
+//   PUT  /_stubs/:id/records        { collection, rkey, record } writes a record to the stub's own repo, signed with its
+//                                   DID's key. The stub then answers com.atproto.sync.getRecord for it with a proof.
+//   PUT  /_stubs/dns                { name, values } sets the TXT values of a name on the run's DNS server, see dns.ts.
+//                                   An empty list removes the name.
 //
 // With a TLS directory (see src/tls.ts), the stubs also serve https on port 443:
 //   - Run services, made once at start with fixed names and did:web identities PDSes can be configured with before
@@ -22,11 +26,13 @@
 
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { existsSync } from 'node:fs'
+import { serveDns, type TxtRecords } from './dns.ts'
 import { registerDid, type StubServices } from './plc.ts'
+import { StubRepo } from './repo.ts'
 
 type Answer = { status: number; body: unknown; delayMs: number; headers: Record<string, string> }
 type Call = { nsid: string; method: string; query: Record<string, string>; headers: Record<string, string>; body: unknown; at: string }
-type Stub = { did: string; url: string; signingKey: string; doc?: unknown; answers: Map<string, Answer>; files: Map<string, unknown>; calls: Call[] }
+type Stub = { did: string; url: string; signingKey: string; key?: Secp256k1Keypair; repo?: StubRepo; doc?: unknown; answers: Map<string, Answer>; files: Map<string, unknown>; calls: Call[] }
 
 const PORT = Number(process.env.PORT ?? 8080)
 const PLC = process.env.PLC_URL ?? 'http://plc:2582'
@@ -42,6 +48,10 @@ const CLIENTS_HOST = 'clients.ditto.internal'
 
 const stubs = new Map<string, Stub>()
 
+/** The port of the run's DNS server. 53 in the network, where PDSes name the stubs' address as their DNS server. */
+const DNS_PORT = Number(process.env.DNS_PORT ?? 53)
+const txt: TxtRecords = new Map()
+
 const json = (body: unknown, status = 200) => Response.json(body, { status })
 
 async function control(req: Request, parts: string[]): Promise<Response> {
@@ -52,13 +62,20 @@ async function control(req: Request, parts: string[]): Promise<Response> {
     const url = `http://${PUBLIC_HOST}:${port}`
     const resolved = Object.fromEntries(Object.entries(services).map(([k, s]) => [k, { ...s, endpoint: s.endpoint.replace('{url}', url) }]))
     const { did, key } = await registerDid(PLC, resolved)
-    const stub: Stub = { did, url, signingKey: Buffer.from(await key.export()).toString('hex'), answers: new Map(), files: new Map(), calls: [] }
+    const stub: Stub = { did, url, signingKey: Buffer.from(await key.export()).toString('hex'), key, answers: new Map(), files: new Map(), calls: [] }
     stubs.set(id, stub)
     // A slow answer has to outlast the PDS's own timeouts, such as checkAccess's 10 seconds.
     Bun.serve({ port, idleTimeout: 60, fetch: (req) => serve(req, stub).catch(failed) })
     return json(info(id, stub))
   }
   if (parts[0] === 'health') return json({ ok: true, tls: TLS })
+  if (parts[0] === 'dns' && req.method === 'PUT') {
+    const { name, values = [] } = (await req.json()) as { name: string; values?: string[] }
+    const key = name.toLowerCase().replace(/\.$/, '')
+    if (values.length) txt.set(key, values)
+    else txt.delete(key)
+    return json({})
+  }
   const stub = stubs.get(parts[0] ?? '')
   if (!stub) return json({ error: 'NotFound', message: `No stub ${parts[0]}.` }, 404)
   if (parts[1] === 'info' && req.method === 'GET') return json(info(parts[0]!, stub))
@@ -72,6 +89,13 @@ async function control(req: Request, parts: string[]): Promise<Response> {
     return json({})
   }
   if (parts[1] === 'calls' && req.method === 'GET') return json({ calls: stub.calls })
+  if (parts[1] === 'records' && req.method === 'PUT') {
+    if (!stub.key) return json({ error: 'InvalidRequest', message: 'Only a stub with a did:plc keeps a repo.' }, 400)
+    const { collection, rkey, record } = (await req.json()) as { collection: string; rkey: string; record: Record<string, unknown> }
+    stub.repo ??= await StubRepo.create(stub.did, stub.key)
+    await stub.repo.put(collection, rkey, record)
+    return json({})
+  }
   return json({ error: 'NotFound' }, 404)
 }
 
@@ -97,12 +121,20 @@ async function serve(req: Request, stub: Stub): Promise<Response> {
     body = text ? JSON.parse(text) : undefined
   } catch {}
   stub.calls.push({ nsid, method: req.method, query: Object.fromEntries(url.searchParams), headers: Object.fromEntries(req.headers), body, at: new Date().toISOString() })
+  if (nsid === 'com.atproto.sync.getRecord' && stub.repo && !stub.answers.has(nsid)) return syncRecord(stub, url.searchParams)
   const answer = stub.answers.get(nsid)
   if (answer?.delayMs) await Bun.sleep(answer.delayMs)
   if (answer) return Response.json(answer.body, { status: answer.status, headers: answer.headers })
   if (stub.doc) return serviceDefault(stub, nsid, req, body)
   if (nsid === 'com.atproto.space.confirmRegistration') return json({ challenge: (body as { challenge?: string } | undefined)?.challenge })
   return json({})
+}
+
+/** A record from the stub's repo with its proof, as a PDS answers sync.getRecord. */
+async function syncRecord(stub: Stub, query: URLSearchParams): Promise<Response> {
+  const proof = query.get('did') === stub.did ? await stub.repo!.proof(query.get('collection') ?? '', query.get('rkey') ?? '') : undefined
+  if (!proof) return json({ error: 'RecordNotFound', message: 'Could not locate record' }, 400)
+  return new Response(proof, { headers: { 'content-type': 'application/vnd.ipld.car' } })
 }
 
 /** The run services, made at start so their names and DIDs can be set on a PDS before it starts. */
@@ -184,4 +216,6 @@ Bun.serve({
     return control(req, path.slice(1)).catch(failed)
   },
 })
+await serveDns(DNS_PORT, txt)
+console.log(`DNS on ${DNS_PORT}, for the TXT records scenarios set`)
 console.log(`Stub control on ${PORT}, stubs on ${PUBLIC_HOST} from port ${PORT + 1}${TLS ? `, https on 443 for ${RUN_SERVICES.join(', ')} and clients` : ''}`)

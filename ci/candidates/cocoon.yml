@@ -5,8 +5,10 @@
 #   ditto.expectations   where the image keeps its .ditto.yml (default /.ditto.yml)
 #   ditto.implementation bluesky, for ditto's own known results and sign-in (optional)
 #   ditto.clock          the file ditto writes clock offsets to, for an image that reads it (optional)
-#   ditto.services       the run services the PDS is set up with: tls, relay, ozone, appview (optional)
+#   ditto.services       the run services the PDS is set up with: tls, relay, ozone, appview, dns (optional)
 # The run's CA is mounted at /ditto-tls/ca.pem. A PDS that trusts it can reach the stubs' https hosts.
+# The stubs' DNS server is at DITTO_DNS_IP. A PDS with `dns: ['${DITTO_DNS_IP}']` resolves the TXT records scenarios set,
+# such as _lexicon records for permission sets, and lists dns in ditto.services.
 # The admin password is DITTO_ADMIN_PASSWORD, the PLC directory http://plc:2582 and the mail catcher mailpit:1025.
 
 services:
