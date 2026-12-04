@@ -18,7 +18,7 @@ The candidate is a built-in name (`cocoon` or `bluesky`) or the path of a compos
 | `ditto.expectations` | Where the image keeps its `.ditto.yml`. Default `/.ditto.yml`. |
 | `ditto.implementation` | `bluesky` gives the candidate ditto's known results and sign-in steps for the Bluesky PDS. Optional. |
 | `ditto.clock` | The file the candidate reads its clock offset from, under `/clock`, such as `/clock/candidate`. Mount the `clock` volume at `/clock`. The image can carry the label itself, so only builds that can move their clock claim one. Without it, the scenarios that move a clock are skipped. See [Moving the clock](#moving-the-clock). |
-| `ditto.services` | The run services the candidate is set up with, separated by spaces: `tls` when it trusts the run's CA, and `relay`, `ozone` or `appview` when its settings point at that service. Scenarios that need one are skipped on a candidate without it. See [Run services and https](#run-services-and-https). |
+| `ditto.services` | The run services the candidate is set up with, separated by spaces: `tls` when it trusts the run's CA, `relay`, `ozone` or `appview` when its settings point at that service, and `dns` when it looks names up on the run's DNS server. Scenarios that need one are skipped on a candidate without it. See [Run services and https](#run-services-and-https). |
 
 The candidate gets the admin password from `DITTO_ADMIN_PASSWORD`, the PLC directory at `http://plc:2582` and SMTP at `mailpit:1025`. Everything speaks plain HTTP by container name, except the run services below.
 
@@ -34,6 +34,12 @@ Some services a PDS calls are set in its settings before it starts, such as its 
 | `clients.ditto.internal` | none | OAuth client metadata, under a path per stub. OAuth refuses a `client_id` on `.test` as a local hostname, and `.internal` is reserved for private networks. |
 
 Each run makes a new certificate authority with the host's `openssl` (see [`src/tls.ts`](../../src/tls.ts)) and mounts its certificate as `/ditto-tls/ca.pem` wherever the candidate file mounts it. A Node PDS trusts it with `NODE_EXTRA_CA_CERTS=/ditto-tls/ca.pem`, and a Go PDS with `SSL_CERT_DIR=/etc/ssl/certs:/ditto-tls`, which adds it to the system roots. Then label the candidate `ditto.services: tls`, and add each service its settings point at, as `ci/candidates/bluesky.yml` does with `appview` (`PDS_BSKY_APP_VIEW_*`) and `ozone` (`PDS_MOD_SERVICE_*` and `PDS_REPORT_SERVICE_*`). A PDS that refuses private addresses cannot reach these hosts, the same as the other stubs.
+
+## The run's DNS server
+
+The stubs also answer DNS on port 53, for TXT records scenarios set with `t.txt(name, values)`, such as the `_lexicon.<authority>` record that points an NSID's authority at the DID hosting its schema. Any other name answers NXDOMAIN, so nothing in a run reaches a real DNS server.
+
+Each run gets a subnet of its own between `10.200.0.0/24` and `10.249.255.0/24`, and the stubs take its `.53` address, given to the compose files as `DITTO_DNS_IP`. A PDS uses the server with `dns: ['${DITTO_DNS_IP}']`. Docker's own resolver still answers container names and sends every other name to it. Then add `dns` to the candidate's `ditto.services` label, as `ci/candidates/bluesky.yml` does. If the subnet picked is already in use on the host, `ditto ci` picks another.
 
 ## Moving the clock
 
