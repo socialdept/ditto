@@ -33,6 +33,8 @@ export type SignInInput = {
   did: string
   password: string
   consent: 'accept' | 'reject'
+  /** Headers every request of the sign-in carries, such as the X-Forwarded-For of a client address. */
+  headers?: Record<string, string>
 }
 
 /**
@@ -126,13 +128,17 @@ export const REFERENCE_SIGN_IN = parseSignIn(Bun.YAML.parse(readFileSync(join(im
 
 class Browser {
   private cookies = new Map<string, string>()
-  constructor(private base: string) {}
+  constructor(
+    private base: string,
+    private extra: Record<string, string> = {},
+  ) {}
 
   /** Takes a path or one of the server's public URLs. Either way the request goes to the PDS's own address. */
   fetch = async (path: string, init: RequestInit = {}) => {
     const url = new URL(path, this.base)
     const cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ')
     const headers = new Headers(init.headers)
+    for (const [k, v] of Object.entries(this.extra)) headers.set(k, v)
     if (cookie) headers.set('cookie', cookie)
     const res = await fetch(new URL(url.pathname + url.search, this.base), { ...init, headers, redirect: 'manual' })
     for (const c of res.headers.getSetCookie()) {
@@ -150,7 +156,7 @@ class Browser {
 
 /** Signs in as the definition says and returns the callback URL. */
 export async function signIn(def: SignInDef, input: SignInInput): Promise<URL> {
-  const browser = new Browser(input.url)
+  const browser = new Browser(input.url, input.headers)
   const authorizeUrl = `${input.issuer}/oauth/authorize?${new URLSearchParams({ client_id: input.clientId, request_uri: input.requestUri })}`
   if ('module' in def) {
     const fn = await loadModule(def)

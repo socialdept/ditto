@@ -83,6 +83,7 @@ export async function up(file: string, image?: string, compare = false, candidat
     DITTO_REF_JWT_SECRET: secret(),
     DITTO_PARTNER_JWT_SECRET: secret(),
     DITTO_CANDIDATE_SECRET: secret(),
+    DITTO_RATE_LIMIT_BYPASS_KEY: secret(),
     DITTO_REF_ROTATION_KEY: await rotationKey(),
     DITTO_PARTNER_ROTATION_KEY: await rotationKey(),
     // DITTO_DEFAULT_IMAGE tells a candidate file its own default image runs, for settings only that image needs.
@@ -118,7 +119,7 @@ export async function targets(net: Network): Promise<TargetsFile> {
   const name = labels['ditto.name'] || basename(net.file).replace(/\.ya?ml$/, '')
   const implementation = labels['ditto.implementation'] as Implementation | undefined
   if (implementation && !IMPLEMENTATIONS.includes(implementation)) throw new Error(`${net.file} gives the candidate ditto.implementation "${implementation}". Use ${IMPLEMENTATIONS.join(', ')}.`)
-  const common = { adminPassword: net.env.DITTO_ADMIN_PASSWORD, plc: 'http://plc:2582', mail: 'http://mailpit:8025', mailKind: 'mailpit' as const, stubs: 'http://stubs:8080' }
+  const common = { adminPassword: net.env.DITTO_ADMIN_PASSWORD, rateLimitBypassKey: net.env.DITTO_RATE_LIMIT_BYPASS_KEY, plc: 'http://plc:2582', mail: 'http://mailpit:8025', mailKind: 'mailpit' as const, stubs: 'http://stubs:8080' }
   const bluesky = (name: string, service: string, clock?: string): Target => ({ name, implementation: 'bluesky', url: `http://${service}:3000`, handleDomain: `${service}.ditto.test`, publicHost: `${service}.ditto.test`, ...common, services: BLUESKY_SERVICES, ...(clock ? { clock } : {}) })
   return {
     ...(net.compare ? { compare: 'bluesky' } : {}),

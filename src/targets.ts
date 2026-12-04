@@ -14,6 +14,8 @@ export type Target = {
   handleDomain: string
   /** Admin password for com.atproto.admin.* calls, when the target has one. */
   adminPassword?: string
+  /** The rate limit bypass key, sent in X-RateLimit-Bypass, when the PDS is set up with one. */
+  rateLimitBypassKey?: string
   /** The PLC directory this PDS uses, for checks that need a DID's signing key. */
   plc?: string
   /** The host the PDS names itself by, in its DID document and PLC entries, when it differs from the url's. */

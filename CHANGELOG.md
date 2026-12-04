@@ -2,6 +2,14 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.12
+
+### Added
+- **The remaining identity and invite methods.** `server.identity` checks that reserveSigningKey gives the same key for the same DID and a new one otherwise. `admin.invites` checks that getAccountInviteCodes lists the codes made for the account, leaves out used ones when `includeUsed` is false and disabled ones always, and refuses a call without auth. `proxy.appview` checks that resolveDid, resolveIdentity, refreshIdentity and checkHandleAvailability, which the reference does not serve itself, reach the AppView with service auth.
+- **More rate limit scenarios.** `server.ratelimits` checks the bypass key, 25 OAuth sign-in attempts in 5 minutes for an identifier from one address, and 50 PAR requests in 5 minutes for a public client from one address.
+- **A rate limit bypass key for each run.** `ditto ci` makes `DITTO_RATE_LIMIT_BYPASS_KEY`, which the Bluesky PDSes take as `PDS_RATE_LIMIT_BYPASS_KEY`. A target's `rateLimitBypassKey` holds it.
+- **Headers for an OAuth client.** `OAuth.headers` are sent on every call the client makes, sign-in included, such as an `X-Forwarded-For` address.
+
 ## Version 0.2.11
 
 ### Added
