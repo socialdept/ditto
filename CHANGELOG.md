@@ -19,7 +19,7 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 ### Changed
 - **The Bluesky PDSes trust the run's CA**, and their AppView setting now points at a stub that answers. `ditto ci` needs `openssl` on the host.
 - **The run's certificate is valid for 400 days**, so clock scenarios that move a PDS months ahead still trust it.
-- **Upstream Cocoon's file** mounts the CA and sets `SSL_CERT_DIR`, labeled `ditto.services: tls`.
+- **Upstream Cocoon's file** mounts the CA and sets `SSL_CERT_DIR`, uses the run's DNS server, and points `COCOON_RELAYS` at the relay and `COCOON_FALLBACK_PROXY` at the AppView, labeled `ditto.services: tls relay appview dns`.
 
 ## Version 0.2.10
 
