@@ -24,8 +24,8 @@ async function followed(t: Context, name: string) {
 
 /** Checks an account's frames with a fresh verifier and reports every problem. */
 async function verify(t: Context, did: string, frames: Frame[]) {
-  const key = await t.signingKey(did)
-  const verifier = new FirehoseVerifier(async () => key)
+  const keys = await t.signingKeys(did)
+  const verifier = new FirehoseVerifier(async () => keys, () => t.now() * 1000)
   for (const p of await verifier.checkAll(frames)) t.check(false, `${p.t} at seq ${p.seq}: ${p.error}`)
   return verifier
 }

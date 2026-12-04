@@ -6,7 +6,8 @@ import { lexToJson } from '@atproto/lexicon'
 import { DEFAULT_CODES } from './expectations.ts'
 import { messages } from './mail.ts'
 import { readCar } from '@atproto/repo'
-import { Subscription, type Frame } from './firehose.ts'
+import { Subscription, framesFor, type Frame } from './firehose.ts'
+import { FirehoseVerifier } from './verify-firehose.ts'
 import { checkFrame, checkResponse, type LexiconProblem } from './lexicon.ts'
 import type { Target } from './targets.ts'
 import { Xrpc, type CallOptions, type HttpMethod, type Response } from './xrpc.ts'
@@ -188,6 +189,8 @@ type StepOptions = CallOptions & { label?: string; ignore?: string[]; setup?: bo
 export class Context {
   readonly calls: Call[]
   private subscriptions: Subscription[] = []
+  /** The accounts createAccount made, whose frames verifyStreams checks. */
+  private accounts: string[] = []
   private xrpc: Xrpc
   private partnerContext?: Context
 
@@ -329,6 +332,19 @@ export class Context {
     return key
   }
 
+  /**
+   * Every #atproto key the DID has had in the PLC directory, newest first, so commits signed before a rotation still
+   * verify. Empty when the directory has no log for it.
+   */
+  async signingKeys(did: string): Promise<string[]> {
+    if (!this.target.plc) return []
+    const res = await fetch(`${this.target.plc}/${did}/log/audit`)
+    if (!res.ok) return []
+    const log = (await res.json()) as { operation: { verificationMethods?: { atproto?: string }; signingKey?: string } }[]
+    const keys = log.map((e) => e.operation.verificationMethods?.atproto ?? e.operation.signingKey).filter((k): k is string => !!k)
+    return [...new Set(keys.reverse())]
+  }
+
   /** The DID's current state in the PLC directory. Not recorded: it is not a call to the PDS. */
   async plcData(did: string): Promise<{ rotationKeys?: string[]; verificationMethods?: { atproto?: string; atproto_kem?: string }; alsoKnownAs?: string[]; services?: Record<string, { endpoint: string }> }> {
     if (!this.target.plc) throw new ExpectationFailed(`${this.target.name} has no PLC directory configured.`)
@@ -372,6 +388,26 @@ export class Context {
         lexicon: f.op === 1 ? checkFrame(f.t, f.body) : undefined,
       })
     }
+  }
+
+  /**
+   * Checks what every subscription the scenario opened received for the accounts it made, the way a relay checks a
+   * firehose (src/verify-firehose.ts). Called after a scenario passes, so any scenario that reads the firehose also
+   * checks its commits. Each subscription gets a verifier of its own, since a replay repeats events a live one saw.
+   */
+  async verifyStreams() {
+    if (!this.target.plc || !this.accounts.length || !this.subscriptions.length) return
+    const keys = new Map<string, Promise<string[]>>()
+    const keyFor = (did: string) => {
+      if (!keys.has(did)) keys.set(did, this.signingKeys(did))
+      return keys.get(did)!
+    }
+    const problems: string[] = []
+    for (const sub of this.subscriptions) {
+      const verifier = new FirehoseVerifier(keyFor, () => this.now() * 1000)
+      for (const p of await verifier.checkAll(framesFor(sub.frames, this.accounts).filter((f) => f.op === 1))) problems.push(`${p.t} at seq ${p.seq}: ${p.error}`)
+    }
+    if (problems.length) throw new ExpectationFailed(`The firehose does not verify as a relay checks it.\n${[...new Set(problems)].join('\n')}`)
   }
 
   close() {
@@ -454,6 +490,7 @@ export class Context {
     const email = this.email(name)
     const password = this.password(name)
     const res = this.ok(await this.procedure('com.atproto.server.createAccount', { label: `create ${name}`, setup: true, body: { handle, email, password, ...extra } }))
+    this.accounts.push(res.body.did)
     return { did: res.body.did, handle: res.body.handle, email, password, accessJwt: res.body.accessJwt, refreshJwt: res.body.refreshJwt }
   }
 }
