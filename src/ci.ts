@@ -55,7 +55,7 @@ async function compose(net: Network, args: string[], quiet = true) {
 }
 
 /** The run services the network's Bluesky PDSes are set up with, as in ci/compose.yml. */
-const BLUESKY_SERVICES = ['tls', 'appview']
+const BLUESKY_SERVICES = ['tls', 'appview', 'ozone']
 
 /** The implementations `ditto ci` can start to compare with. */
 export const COMPARABLE = ['bluesky']

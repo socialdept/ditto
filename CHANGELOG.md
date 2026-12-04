@@ -7,6 +7,7 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 ### Added
 - **Run services over https.** The stubs start an AppView, a moderation service and a relay once per run, at `appview`, `ozone` and `relay.ditto.test` with `did:web` identities, and serve stubs' files at `https://clients.ditto.internal/<id>` for OAuth `client_id`s. Each run makes a new certificate authority with `openssl` and mounts it at `/ditto-tls/ca.pem`. Scenarios use them with `t.service(name)`, `stub.httpsUrl` and `needs: ['tls']`, and a candidate lists what it is set up with in the `ditto.services` label.
 - **https sanity checks.** `stubs.tls` checks that the PDS reaches a `did:web` service through `atproto-proxy` and fetches OAuth client metadata from an https host, so a broken network shows up on its own.
+- **Ozone and AppView stand-ins.** The Bluesky PDSes use `ozone.ditto.test` as their moderation and report service and `appview.ditto.test` as their AppView. `stubs.ozone` and `stubs.appview` check reports, moderation calls signed as the service, `app.bsky` proxying with labeler headers, and preferences kept on the PDS. `tokenClaims(call)` reads a stub call's service auth claims, and `respond` takes response `headers`.
 
 ### Changed
 - **The Bluesky PDSes trust the run's CA**, and their AppView setting now points at a stub that answers. `ditto ci` needs `openssl` on the host.
