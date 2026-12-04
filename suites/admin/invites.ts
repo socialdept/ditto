@@ -117,6 +117,40 @@ export default suite('admin.invites', [
     admin,
   ),
 
+  happy(
+    'getAccountInviteCodes lists the codes made for the account',
+    async (t) => {
+      const s = await t.createAccount('acctcodes')
+      const make = async (label: string) => t.ok(await t.procedure('com.atproto.server.createInviteCode', { label, auth: t.admin(), body: { useCount: 1, forAccount: s.did } })).body.code as string
+      const open = await make('createInviteCode, a code left open')
+      const used = await make('createInviteCode, a code that gets used')
+      const disabled = await make('createInviteCode, a code that gets disabled')
+      t.ok(await t.procedure('com.atproto.admin.disableInviteCodes', { auth: t.admin(), body: { codes: [disabled] } }))
+      const user = await t.createAccount('acctcodeuser', { inviteCode: used })
+      const auth = { bearer: s.accessJwt }
+
+      const unused = t.ok(await t.query('com.atproto.server.getAccountInviteCodes', { label: 'getAccountInviteCodes without the used codes', auth, query: { includeUsed: 'false', createAvailable: 'false' }, ignore: ignoreCodes }))
+      const listed = (unused.body.codes as Code[]).map((c) => c.code)
+      t.check(listed.includes(open), 'The open code is not listed with includeUsed false.')
+      t.check(!listed.includes(used), 'The used code is listed with includeUsed false.')
+      t.check(!listed.includes(disabled), 'The disabled code is listed with includeUsed false.')
+
+      // includeUsed defaults to true.
+      const all = t.ok(await t.query('com.atproto.server.getAccountInviteCodes', { label: 'getAccountInviteCodes', auth, query: { createAvailable: 'false' }, ignore: ignoreCodes }))
+      const codes = all.body.codes as (Code & { forAccount: string; uses: { usedBy: string }[] })[]
+      const usedCode = codes.find((c) => c.code === used)
+      t.check(codes.some((c) => c.code === open), 'The open code is not listed.')
+      t.check(usedCode?.uses.length === 1 && usedCode.uses[0]?.usedBy === user.did, `The used code's uses are ${JSON.stringify(usedCode?.uses)}.`)
+      t.check(!codes.some((c) => c.code === disabled), 'The disabled code is listed.')
+      t.check(codes.every((c) => c.forAccount === s.did), 'A listed code is for another account.')
+    },
+    admin,
+  ),
+
+  sad('getAccountInviteCodes refuses a call without auth', async (t) => {
+    t.fails(await t.query('com.atproto.server.getAccountInviteCodes'), 401)
+  }),
+
   sad('createInviteCode refuses a call without auth', async (t) => {
     t.fails(await t.procedure('com.atproto.server.createInviteCode', { body: { useCount: 1 } }), 401)
   }),
