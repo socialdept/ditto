@@ -17,8 +17,9 @@ services:
       ditto.handle-domain: candidate.ditto.test
       ditto.implementation: bluesky
       ditto.clock: /clock/candidate
-      # Trusts the run's CA, uses the stubs' AppView and moderation service, and looks names up on the stubs' DNS server.
-      ditto.services: tls appview ozone dns
+      # Trusts the run's CA, uses the stubs' AppView, moderation service and relay, and looks names up on the stubs' DNS
+      # server.
+      ditto.services: tls appview ozone dns relay
     tmpfs: [/data]
     volumes: ['clock:/clock', '${DITTO_TLS_DIR:?}/ca:/ditto-tls:ro']
     environment:
@@ -51,6 +52,7 @@ services:
       PDS_MOD_SERVICE_DID: did:web:ozone.ditto.test
       PDS_REPORT_SERVICE_URL: https://ozone.ditto.test
       PDS_REPORT_SERVICE_DID: did:web:ozone.ditto.test
+      PDS_CRAWLERS: https://relay.ditto.test
     depends_on:
       plc: { condition: service_started }
       mailpit: { condition: service_healthy }
