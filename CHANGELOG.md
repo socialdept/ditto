@@ -8,9 +8,13 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 - **Run services over https.** The stubs start an AppView, a moderation service and a relay once per run, at `appview`, `ozone` and `relay.ditto.test` with `did:web` identities, and serve stubs' files at `https://clients.ditto.internal/<id>` for OAuth `client_id`s. Each run makes a new certificate authority with `openssl` and mounts it at `/ditto-tls/ca.pem`. Scenarios use them with `t.service(name)`, `stub.httpsUrl` and `needs: ['tls']`, and a candidate lists what it is set up with in the `ditto.services` label.
 - **https sanity checks.** `stubs.tls` checks that the PDS reaches a `did:web` service through `atproto-proxy` and fetches OAuth client metadata from an https host, so a broken network shows up on its own.
 - **Ozone and AppView stand-ins.** The Bluesky PDSes use `ozone.ditto.test` as their moderation and report service and `appview.ditto.test` as their AppView. `stubs.ozone` and `stubs.appview` check reports, moderation calls signed as the service, `app.bsky` proxying with labeler headers, and preferences kept on the PDS. `tokenClaims(call)` reads a stub call's service auth claims, and `respond` takes response `headers`.
+- **Confidential OAuth clients.** `oauth.confidential` signs in with `private_key_jwt` from metadata on an https host, refuses bad, missing and reused assertions, and checks the 180-day refresh token limit with the clock. `ConfidentialClient` in `src/oauth.ts` builds the metadata and assertions.
+- **Moderation through the moderation service.** `admin.service` takes down repos, records and blobs with tokens signed as the moderation service, and checks that tokens for another audience, another method, or past their expiry are refused.
+- **AppView proxying.** `proxy.appview` checks that the `app.bsky` methods a client calls reach the AppView with service auth for each method, and that its errors come back unchanged.
 
 ### Changed
 - **The Bluesky PDSes trust the run's CA**, and their AppView setting now points at a stub that answers. `ditto ci` needs `openssl` on the host.
+- **The run's certificate is valid for 400 days**, so clock scenarios that move a PDS months ahead still trust it.
 - **Upstream Cocoon's file** mounts the CA and sets `SSL_CERT_DIR`, labeled `ditto.services: tls`.
 
 ## Version 0.2.10

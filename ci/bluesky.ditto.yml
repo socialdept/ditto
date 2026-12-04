@@ -4,6 +4,16 @@
 # A fail entry whose scenario passes again fails the run until the entry is removed.
 
 expectations:
+  - scenario: oauth.confidential.a-client-whose-metadata-asks-for-private-key-jwt-is-refused-without-an-assertion
+    status: fail
+    reason: "A missing client_assertion answers 400 invalid_request, where RFC 6749 section 5.2 names invalid_client."
+    match:
+      detail: "PAR: expected 400 invalid_client, got 400 invalid_request*"
+  - scenario: oauth.confidential.a-client-assertion-is-refused-the-second-time-it-is-used
+    status: fail
+    reason: "A reused client_assertion answers 400 invalid_grant, where RFC 7523 section 3.2 names invalid_client."
+    match:
+      detail: "PAR with the same assertion: expected 400 invalid_client, got 400 invalid_grant*"
   - scenario: repo.records.create-record-refuses-an-rkey-that-is-taken
     status: fail
     reason: "A taken rkey answers 500 InternalServerError, where the scenario expects 400."

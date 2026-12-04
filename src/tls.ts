@@ -26,11 +26,13 @@ export async function makeTls(dir: string, hosts = TLS_HOSTS): Promise<{ ca: str
   await mkdir(ca, { recursive: true })
   await mkdir(server, { recursive: true })
   const ec = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes']
-  await openssl(['req', '-x509', ...ec, '-days', '2', '-subj', '/CN=ditto test CA', '-keyout', join(ca, 'ca.key'), '-out', join(ca, 'ca.pem'), '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign'], dir)
+  await openssl(['req', '-x509', ...ec, '-days', '400', '-subj', '/CN=ditto test CA', '-keyout', join(ca, 'ca.key'), '-out', join(ca, 'ca.pem'), '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign'], dir)
   const san = hosts.map((h) => `DNS:${h}`).join(',')
   await openssl(['req', '-new', ...ec, '-subj', `/CN=${hosts[0]}`, '-keyout', join(server, 'key.pem'), '-out', join(server, 'req.csr')], dir)
   await Bun.write(join(server, 'ext.cnf'), `subjectAltName=${san}\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n`)
-  await openssl(['x509', '-req', '-in', join(server, 'req.csr'), '-CA', join(ca, 'ca.pem'), '-CAkey', join(ca, 'ca.key'), '-CAcreateserial', '-days', '2', '-extfile', join(server, 'ext.cnf'), '-out', join(server, 'leaf.pem')], dir)
+  await openssl(['x509', '-req', '-in', join(server, 'req.csr'), '-CA', join(ca, 'ca.pem'), '-CAkey', join(ca, 'ca.key'), '-CAcreateserial', '-days', '400', '-extfile', join(server, 'ext.cnf'), '-out', join(server, 'leaf.pem')], dir)
+  // Valid for 400 days, so clock scenarios that move a PDS forward months still trust it. The CA's key is deleted
+  // below, so the long life adds nothing anyone can sign with.
   // The chain goes out with the certificate, so a client that trusts only the CA can follow it.
   await Bun.write(join(server, 'cert.pem'), (await Bun.file(join(server, 'leaf.pem')).text()) + (await Bun.file(join(ca, 'ca.pem')).text()))
   // The CA's key is not needed again, and nothing should be able to sign with it after this.
