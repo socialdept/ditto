@@ -4,6 +4,9 @@
 #   ditto.handle-domain  the domain new handles go under (required)
 #   ditto.expectations   where the image keeps its .ditto.yml (default /.ditto.yml)
 #   ditto.implementation bluesky, for ditto's own known results and sign-in (optional)
+#   ditto.clock          the file ditto writes clock offsets to, for an image that reads it (optional)
+#   ditto.services       the run services the PDS is set up with: tls, relay, ozone, appview (optional)
+# The run's CA is mounted at /ditto-tls/ca.pem. A PDS that trusts it can reach the stubs' https hosts.
 # The admin password is DITTO_ADMIN_PASSWORD, the PLC directory http://plc:2582 and the mail catcher mailpit:1025.
 
 services:
@@ -14,6 +17,8 @@ services:
     networks: { default: { aliases: [candidate.ditto.test] } }
     labels:
       ditto.handle-domain: candidate.ditto.test
+      # SSL_CERT_DIR below adds the run's CA to Go's trusted roots.
+      ditto.services: tls
       # Upstream Cocoon's image carries no .ditto.yml, so this file supplies one with its OAuth sign-in, read only while
       # the default image runs. With --image, the label is empty and ditto reads the build's own /.ditto.yml.
       ditto.expectations: ${DITTO_DEFAULT_IMAGE:+/.ditto.upstream.yml}
@@ -26,7 +31,7 @@ services:
       - mkdir -p /data/keys; /cocoon create-rotation-key --out /data/keys/rotation.key; /cocoon create-private-jwk --out /data/keys/jwk.key; exec /cocoon run
     tmpfs: [/data]
     # For an image whose clock ditto can move, which says so with a ditto.clock label of its own.
-    volumes: ['clock:/clock']
+    volumes: ['clock:/clock', '${DITTO_TLS_DIR:?}/ca:/ditto-tls:ro']
     environment:
       COCOON_LOG_LEVEL: warn
       COCOON_ADDR: ':3000'
@@ -53,9 +58,11 @@ services:
       COCOON_SMTP_NAME: ditto candidate
       # Read by builds with the spaces migration, ignored by older ones.
       COCOON_SPACES_MIGRATION_JITTER_WINDOW: 0s
+      SSL_CERT_DIR: /etc/ssl/certs:/ditto-tls
     depends_on:
       plc: { condition: service_started }
       mailpit: { condition: service_healthy }
+      stubs: { condition: service_healthy }
     healthcheck:
       test: [CMD, curl, -fsS, -o, /dev/null, http://127.0.0.1:3000/xrpc/_health]
       interval: 60s

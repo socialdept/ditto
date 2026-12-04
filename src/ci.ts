@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { docker, fromContainer } from './docker.ts'
 import { IMPLEMENTATIONS, type Implementation, type Target, type TargetsFile } from './targets.ts'
+import { makeTls } from './tls.ts'
 
 const root = join(import.meta.dir, '..')
 const BASE = join(root, 'ci/compose.yml')
@@ -26,6 +27,8 @@ export type Network = {
   compare: boolean
   /** A compose file setting --env values on the candidate, when there are any. */
   override?: string
+  /** The run's CA and the stubs' certificate (src/tls.ts), mounted into the stubs and, the CA only, into each PDS. */
+  tlsDir: string
 }
 
 /** A built-in candidate's name, such as cocoon, or the path of a compose file. */
@@ -51,13 +54,19 @@ async function compose(net: Network, args: string[], quiet = true) {
   return { out, err: err.trim(), code }
 }
 
+/** The run services the network's Bluesky PDSes are set up with, as in ci/compose.yml. */
+const BLUESKY_SERVICES = ['tls', 'appview']
+
 /** The implementations `ditto ci` can start to compare with. */
 export const COMPARABLE = ['bluesky']
 
 /** Starts the network and waits until every service is healthy. With compare, it adds a Bluesky PDS to compare with. */
 export async function up(file: string, image?: string, compare = false, candidateEnv: Record<string, string> = {}): Promise<Network> {
   const project = `ditto-ci-${secret().slice(0, 8)}`
+  const tlsDir = await mkdtemp(join(tmpdir(), 'ditto-tls-'))
+  await makeTls(tlsDir)
   const env: Record<string, string> = {
+    DITTO_TLS_DIR: tlsDir,
     // The stubs service runs the repo's own code, mounted like the run's container.
     DITTO_ROOT: resolve(import.meta.dir, '..'),
     DITTO_ADMIN_PASSWORD: secret(),
@@ -69,7 +78,7 @@ export async function up(file: string, image?: string, compare = false, candidat
     // DITTO_DEFAULT_IMAGE tells a candidate file its own default image runs, for settings only that image needs.
     ...(image ? { DITTO_CANDIDATE_IMAGE: image } : { DITTO_DEFAULT_IMAGE: '1' }),
   }
-  const net: Network = { project, network: `${project}_default`, clockVolume: `${project}_clock`, file, env, compare }
+  const net: Network = { project, network: `${project}_default`, clockVolume: `${project}_clock`, file, env, compare, tlsDir }
   if (Object.keys(candidateEnv).length) {
     // JSON strings are YAML strings, so values need no further quoting.
     net.override = join(await mkdtemp(join(tmpdir(), 'ditto-')), 'candidate-env.yml')
@@ -94,7 +103,7 @@ export async function targets(net: Network): Promise<TargetsFile> {
   const implementation = labels['ditto.implementation'] as Implementation | undefined
   if (implementation && !IMPLEMENTATIONS.includes(implementation)) throw new Error(`${net.file} gives the candidate ditto.implementation "${implementation}". Use ${IMPLEMENTATIONS.join(', ')}.`)
   const common = { adminPassword: net.env.DITTO_ADMIN_PASSWORD, plc: 'http://plc:2582', mail: 'http://mailpit:8025', mailKind: 'mailpit' as const, stubs: 'http://stubs:8080' }
-  const bluesky = (name: string, service: string, clock?: string): Target => ({ name, implementation: 'bluesky', url: `http://${service}:3000`, handleDomain: `${service}.ditto.test`, publicHost: `${service}.ditto.test`, ...common, ...(clock ? { clock } : {}) })
+  const bluesky = (name: string, service: string, clock?: string): Target => ({ name, implementation: 'bluesky', url: `http://${service}:3000`, handleDomain: `${service}.ditto.test`, publicHost: `${service}.ditto.test`, ...common, services: BLUESKY_SERVICES, ...(clock ? { clock } : {}) })
   return {
     ...(net.compare ? { compare: 'bluesky' } : {}),
     partner: 'partner',
@@ -107,6 +116,7 @@ export async function targets(net: Network): Promise<TargetsFile> {
         ...common,
         ...(implementation ? { implementation } : {}),
         ...(labels['ditto.clock'] ? { clock: labels['ditto.clock'] } : {}),
+        ...(labels['ditto.services'] ? { services: labels['ditto.services'].split(/[\s,]+/).filter(Boolean) } : {}),
         expectationSet: await fromContainer(net.project, 'candidate'),
       },
       ...(net.compare ? [bluesky('bluesky', 'ref', '/clock/ref')] : []),
@@ -135,4 +145,5 @@ export async function down(net: Network) {
   // keeps their layers, so the next run builds them again in seconds.
   await compose(net, ['down', '-v', '--rmi', 'local', '--remove-orphans', '--timeout', '5'])
   if (net.override) await rm(dirname(net.override), { recursive: true, force: true })
+  await rm(net.tlsDir, { recursive: true, force: true })
 }

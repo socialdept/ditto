@@ -18,8 +18,22 @@ The candidate is a built-in name (`cocoon` or `bluesky`) or the path of a compos
 | `ditto.expectations` | Where the image keeps its `.ditto.yml`. Default `/.ditto.yml`. |
 | `ditto.implementation` | `bluesky` gives the candidate ditto's known results and sign-in steps for the Bluesky PDS. Optional. |
 | `ditto.clock` | The file the candidate reads its clock offset from, under `/clock`, such as `/clock/candidate`. Mount the `clock` volume at `/clock`. The image can carry the label itself, so only builds that can move their clock claim one. Without it, the scenarios that move a clock are skipped. See [Moving the clock](#moving-the-clock). |
+| `ditto.services` | The run services the candidate is set up with, separated by spaces: `tls` when it trusts the run's CA, and `relay`, `ozone` or `appview` when its settings point at that service. Scenarios that need one are skipped on a candidate without it. See [Run services and https](#run-services-and-https). |
 
-The candidate gets the admin password from `DITTO_ADMIN_PASSWORD`, the PLC directory at `http://plc:2582` and SMTP at `mailpit:1025`. Everything speaks plain HTTP by container name.
+The candidate gets the admin password from `DITTO_ADMIN_PASSWORD`, the PLC directory at `http://plc:2582` and SMTP at `mailpit:1025`. Everything speaks plain HTTP by container name, except the run services below.
+
+## Run services and https
+
+Some services a PDS calls are set in its settings before it starts, such as its AppView. The stubs start these once per run with fixed names and `did:web` identities, served over https on port 443:
+
+| Host | DID | For |
+| --- | --- | --- |
+| `appview.ditto.test` | `did:web:appview.ditto.test` | The AppView, with `#bsky_appview` and `#bsky_notif` services. |
+| `ozone.ditto.test` | `did:web:ozone.ditto.test` | A moderation service, with an `#atproto_labeler` service. |
+| `relay.ditto.test` | `did:web:relay.ditto.test` | A relay the PDS asks to crawl it. |
+| `clients.ditto.internal` | none | OAuth client metadata, under a path per stub. OAuth refuses a `client_id` on `.test` as a local hostname, and `.internal` is reserved for private networks. |
+
+Each run makes a new certificate authority with the host's `openssl` (see [`src/tls.ts`](../../src/tls.ts)) and mounts its certificate as `/ditto-tls/ca.pem` wherever the candidate file mounts it. A Node PDS trusts it with `NODE_EXTRA_CA_CERTS=/ditto-tls/ca.pem`, and a Go PDS with `SSL_CERT_DIR=/etc/ssl/certs:/ditto-tls`, which adds it to the system roots. Then label the candidate `ditto.services: tls`, and add each service its settings point at, as `ci/candidates/bluesky.yml` does with `appview`. A PDS that refuses private addresses cannot reach these hosts, the same as the other stubs.
 
 ## Moving the clock
 

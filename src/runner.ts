@@ -195,7 +195,7 @@ export async function run(
     for (let i = queue.shift(); i !== undefined; i = queue.shift()) {
       const scenario = scenarios[i]!
       const tag = `${runId}${i.toString(36)}`
-      const missing = (scenario.needs ?? []).filter((need) => (need === 'partner' ? !opts.partner : targets.some((t) => !{ admin: t.adminPassword, plc: t.plc, mail: t.mail, oauth: t.signIn, stubs: t.stubs, clock: t.clock }[need])))
+      const missing = (scenario.needs ?? []).filter((need) => (need === 'partner' ? !opts.partner : targets.some((t) => !{ admin: t.adminPassword, plc: t.plc, mail: t.mail, oauth: t.signIn, stubs: t.stubs, clock: t.clock }[need as string] && !(t.stubs && t.services?.includes(need)))))
       if (missing.length) {
         results[i] = { id: scenario.id, suite: scenario.suite, title: scenario.title, kind: scenario.kind, targets: [], skipped: `Needs ${missing.join(', ')} on every target.` }
         opts.onResult?.(results[i]!)

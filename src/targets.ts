@@ -20,6 +20,11 @@ export type Target = {
   publicHost?: string
   /** The stub services this PDS can reach (src/stubs/server.ts), for scenarios that need a service to call out to. */
   stubs?: string
+  /**
+   * The run services this PDS is set up with (src/stubs/server.ts): tls when it trusts the run's CA, and relay, ozone or
+   * appview when its settings point at that service. Scenarios that need one skip a PDS without it.
+   */
+  services?: string[]
   /** The mail catcher this PDS sends to, for flows that email a code. Its API's base URL. */
   mail?: string
   /** What kind of catcher `mail` is: mailpit (the default), mailhog, or atmosfera, an Atmosfera sandbox's mail service. */

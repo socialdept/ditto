@@ -2,6 +2,16 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.11
+
+### Added
+- **Run services over https.** The stubs start an AppView, a moderation service and a relay once per run, at `appview`, `ozone` and `relay.ditto.test` with `did:web` identities, and serve stubs' files at `https://clients.ditto.internal/<id>` for OAuth `client_id`s. Each run makes a new certificate authority with `openssl` and mounts it at `/ditto-tls/ca.pem`. Scenarios use them with `t.service(name)`, `stub.httpsUrl` and `needs: ['tls']`, and a candidate lists what it is set up with in the `ditto.services` label.
+- **https sanity checks.** `stubs.tls` checks that the PDS reaches a `did:web` service through `atproto-proxy` and fetches OAuth client metadata from an https host, so a broken network shows up on its own.
+
+### Changed
+- **The Bluesky PDSes trust the run's CA**, and their AppView setting now points at a stub that answers. `ditto ci` needs `openssl` on the host.
+- **Upstream Cocoon's file** mounts the CA and sets `SSL_CERT_DIR`, labeled `ditto.services: tls`.
+
 ## Version 0.2.10
 
 ### Added

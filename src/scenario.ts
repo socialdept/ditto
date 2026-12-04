@@ -21,7 +21,7 @@ export const emailDomain = (target: string) => `${target}.ditto-mail.test`
 /** How long ditto waits after moving a clock. A PDS reading its clock file on a timer must read it at least this often. */
 export const CLOCK_SETTLE_MS = 100
 
-export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth' | 'stubs' | 'clock'
+export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth' | 'stubs' | 'clock' | 'tls' | 'relay' | 'ozone' | 'appview'
 
 export type Scenario = {
   /** Stable id used by .ditto.yml, the suite name plus a slug of the title unless given. */
@@ -73,15 +73,21 @@ export class Stub {
   readonly url: string
   /** The hex secp256k1 key behind the DID's #atproto method, for signing as the stub's DID. */
   readonly signingKey: string
+  /**
+   * The stub's files on https without a port, https://clients.ditto.internal/<id>, for an OAuth client_id. Set only when the
+   * stubs serve https.
+   */
+  readonly httpsUrl?: string
 
   constructor(
     private base: string,
-    info: { id: string; did: string; url: string; signingKey: string },
+    info: { id: string; did: string; url: string; signingKey: string; httpsUrl?: string },
   ) {
     this.id = info.id
     this.did = info.did
     this.url = info.url
     this.signingKey = info.signingKey
+    this.httpsUrl = info.httpsUrl
   }
 
   /**
@@ -113,20 +119,23 @@ export class Stub {
     return this.control('/files', { method: 'PUT', body: JSON.stringify(files) })
   }
 
-  /** Every XRPC call the stub has received, oldest first, optionally only one method's. */
-  async calls(nsid?: string): Promise<StubCall[]> {
+  /**
+   * Every XRPC call the stub has received, oldest first, optionally only one method's. A run service is shared by every
+   * scenario running at once, so read its calls with `iss`, the account whose service auth token the call carries.
+   */
+  async calls(nsid?: string, opts: { iss?: string } = {}): Promise<StubCall[]> {
     const { calls } = (await this.control('/calls')) as { calls: StubCall[] }
-    return nsid ? calls.filter((c) => c.nsid === nsid) : calls
+    return calls.filter((c) => (!nsid || c.nsid === nsid) && (!opts.iss || tokenIssuer(c) === opts.iss))
   }
 
   /**
    * Waits until the stub has received at least `count` calls to `nsid`, for calls a PDS makes in the background, and
    * returns them. After `timeoutMs` it returns what arrived, so the scenario's own check reports the shortfall.
    */
-  async waitFor(nsid: string, count = 1, timeoutMs = 10_000): Promise<StubCall[]> {
+  async waitFor(nsid: string, count = 1, timeoutMs = 10_000, opts: { iss?: string } = {}): Promise<StubCall[]> {
     const until = Date.now() + timeoutMs
     for (;;) {
-      const calls = await this.calls(nsid)
+      const calls = await this.calls(nsid, opts)
       if (calls.length >= count || Date.now() >= until) return calls
       await Bun.sleep(100)
     }
@@ -134,6 +143,19 @@ export class Stub {
 }
 
 export type StubCall = { nsid: string; method: string; query: Record<string, string>; headers: Record<string, string>; body: unknown; at: string }
+
+/** The iss of the bearer token a call carries, without checking its signature, or undefined. */
+export function tokenIssuer(call: StubCall): string | undefined {
+  const jwt = /^Bearer (.+)$/.exec(call.headers.authorization ?? '')?.[1]
+  try {
+    return JSON.parse(Buffer.from(jwt?.split('.')[1] ?? '', 'base64url').toString()).iss
+  } catch {
+    return undefined
+  }
+}
+
+/** A run service the stubs start once, with a fixed name and did:web: relay, ozone or appview.ditto.test. */
+export type RunService = 'relay' | 'ozone' | 'appview'
 
 /** Thrown by `skip`: the scenario cannot run on this target, for the reason given. */
 export class ScenarioSkipped extends Error {}
@@ -373,7 +395,20 @@ export class Context {
     if (!base) throw new ExpectationFailed(`${this.target.name} has no stub services configured.`)
     const res = await fetch(`${base}/_stubs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ services }) })
     if (!res.ok) throw new ExpectationFailed(`The stub service refused a new stub: ${res.status} ${await res.text()}`)
-    return new Stub(base, (await res.json()) as { id: string; did: string; url: string; signingKey: string })
+    return new Stub(base, (await res.json()) as ConstructorParameters<typeof Stub>[1])
+  }
+
+  /**
+   * One of the run services, for scenarios that need it: the PDS is set up to call it, and a scenario reads what it was
+   * sent or signs as its did:web. It is shared with every scenario running at once, so read its calls by `iss` and set
+   * answers only for methods no other scenario calls.
+   */
+  async service(name: RunService): Promise<Stub> {
+    const base = this.target.stubs
+    if (!base) throw new ExpectationFailed(`${this.target.name} has no stub services configured.`)
+    const res = await fetch(`${base}/_stubs/${name}/info`)
+    if (!res.ok) throw new ExpectationFailed(`The stubs have no ${name} service, which needs the stubs to serve https: ${res.status} ${await res.text()}`)
+    return new Stub(base, (await res.json()) as ConstructorParameters<typeof Stub>[1])
   }
 
   /**
