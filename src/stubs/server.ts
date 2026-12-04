@@ -150,6 +150,8 @@ const SERVICE_ENTRIES: Record<string, Record<string, { type: string }>> = {
  * that indexed nothing has no record to give, and anything else is a method it does not serve.
  */
 function serviceDefault(stub: Stub, nsid: string, req: Request, body: unknown): Response {
+  // The relay takes every crawl request, as a relay does for a host it is willing to crawl.
+  if (stub.did === 'did:web:relay.ditto.test' && nsid === 'com.atproto.sync.requestCrawl') return json({})
   if (stub.did === 'did:web:appview.ditto.test' && nsid === 'com.atproto.repo.getRecord') return json({ error: 'RecordNotFound', message: 'Could not locate record' }, 400)
   // Ozone takes every report and answers with it as filed, under the next id.
   if (stub.did === 'did:web:ozone.ditto.test' && nsid === 'com.atproto.moderation.createReport') {

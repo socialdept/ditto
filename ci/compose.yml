@@ -42,6 +42,8 @@ x-pds-env: &pds-env
   PDS_MOD_SERVICE_DID: did:web:ozone.ditto.test
   PDS_REPORT_SERVICE_URL: https://ozone.ditto.test
   PDS_REPORT_SERVICE_DID: did:web:ozone.ditto.test
+  # The stubs' relay stand-in, which records the requestCrawl the PDS sends after its first write.
+  PDS_CRAWLERS: https://relay.ditto.test
   # The spaces migration starts at once, so a moved-in account's KEM key is published while the run waits.
   PDS_SPACES_MIGRATION_JITTER_WINDOW_MS: '0'
   # The run's CA (src/tls.ts), so the PDS reaches the stubs' https hosts, such as appview.ditto.test.
