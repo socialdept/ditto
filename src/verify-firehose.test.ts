@@ -61,7 +61,7 @@ async function history() {
   return s
 }
 
-const verifier = (key: Secp256k1Keypair) => new FirehoseVerifier(async () => key.did())
+const verifier = (key: Secp256k1Keypair) => new FirehoseVerifier(async () => [key.did()])
 
 test('a stream made the way the reference makes it verifies', async () => {
   const s = await history()
@@ -112,7 +112,7 @@ test('a rev that does not increase and a since that does not chain are caught', 
 test('a commit signed with another key, a missing record block and a missing prev are caught', async () => {
   const s = await history()
   const other = await Secp256k1Keypair.create()
-  expect((await new FirehoseVerifier(async () => other.did()).checkAll(s.frames.slice(0, 1))).map((p) => p.error)).toEqual([
+  expect((await new FirehoseVerifier(async () => [other.did()]).checkAll(s.frames.slice(0, 1))).map((p) => p.error)).toEqual([
     "The commit's signature does not verify with the account's key.",
   ])
   const last = s.frames.at(-1)!

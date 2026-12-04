@@ -26,8 +26,11 @@ export type Problem = { seq?: number; t?: string; did?: string; error: string }
 
 type RepoState = { rev: string; data: string; commit: string }
 
-/** The account's #atproto key as a did:key, or undefined when it cannot be found. */
-export type KeyFor = (did: string) => Promise<string | undefined>
+/**
+ * The account's #atproto keys as did:keys, the current one and any it had before. A commit signed with any of them
+ * passes, since a stream read after a key rotation holds commits signed before it. Empty when none can be found.
+ */
+export type KeyFor = (did: string) => Promise<string[]>
 
 const B32 = '234567abcdefghijklmnopqrstuvwxyz'
 const TID_RE = /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/
@@ -37,6 +40,11 @@ export function tidTime(tid: string): number {
   let n = 0n
   for (const c of tid) n = n * 32n + BigInt(B32.indexOf(c))
   return Number(n >> 10n) / 1000
+}
+
+async function anyKey(commit: Commit, keys: string[]) {
+  for (const key of keys) if (await verifyCommitSig(commit, key)) return true
+  return false
 }
 
 const str = (cid: unknown) => (cid == null ? undefined : String(cid))
@@ -50,7 +58,11 @@ export class FirehoseVerifier {
   private repos = new Map<string, RepoState>()
   private lastSeq?: number
 
-  constructor(private keyFor: KeyFor) {}
+  /** now gives the PDS's time in ms, which runs ahead of ditto's when a scenario has moved its clock. */
+  constructor(
+    private keyFor: KeyFor,
+    private now: () => number = Date.now,
+  ) {}
 
   /** The last commit the stream gave for an account: its rev, its MST root and its CID. */
   state(did: string): RepoState | undefined {
@@ -164,10 +176,10 @@ export class FirehoseVerifier {
     if (commit.did !== did) fail(`The commit is for ${commit.did}, the frame says ${did}.`)
     if (commit.rev !== rev) fail(`The commit's rev is ${commit.rev}, the frame says ${rev}.`)
     if (!TID_RE.test(rev ?? '')) fail(`rev ${rev} is not a TID.`)
-    else if (tidTime(rev) > Date.now() + FUTURE_SLACK_MS) fail(`rev ${rev} is from ${new Date(tidTime(rev)).toISOString()}, in the future.`)
-    const key = await this.keyFor(did)
-    if (!key) fail(`No signing key was found for ${did}.`)
-    else if (!(await verifyCommitSig(commit, key))) fail("The commit's signature does not verify with the account's key.")
+    else if (tidTime(rev) > this.now() + FUTURE_SLACK_MS) fail(`rev ${rev} is from ${new Date(tidTime(rev)).toISOString()}, in the future.`)
+    const keys = await this.keyFor(did)
+    if (!keys.length) fail(`No signing key was found for ${did}.`)
+    else if (!(await anyKey(commit, keys))) fail("The commit's signature does not verify with the account's key.")
     return { commit, blocks, cid: String(cid) }
   }
 }

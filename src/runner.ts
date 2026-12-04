@@ -60,6 +60,7 @@ async function runOne(scenario: Scenario, target: Target, tag: string, partner?:
   let reason: string | undefined
   try {
     await scenario.run(t)
+    await t.verifyStreams()
   } catch (err) {
     outcome = err instanceof ScenarioSkipped ? 'skipped' : err instanceof ExpectationFailed ? 'failed' : 'crashed'
     reason = err instanceof Error ? err.message : String(err)

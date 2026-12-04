@@ -1,6 +1,8 @@
+// subscribeRepos events. Every scenario here that makes an account also has its frames checked the way a relay checks
+// them, by Context.verifyStreams after it passes (src/verify-firehose.ts).
+
 import { framesFor, type Frame } from '../../src/firehose.ts'
 import { happy, sad, suite, type Context } from '../../src/scenario.ts'
-import { verifyCommitFrame } from '../../src/verify.ts'
 
 const NOTE = 'com.example.ditto.note'
 const plc = { needs: ['plc' as const] }
@@ -20,13 +22,6 @@ async function quietAccount(t: Context, name: string) {
   return { s, sub, after: () => sub.frames.slice(mark) }
 }
 
-async function checkCommits(t: Context, frames: Frame[], did: string) {
-  const key = await t.signingKey(did)
-  for (const f of commits(frames, did)) {
-    const res = await verifyCommitFrame(f.body, key)
-    t.check(res.ok, `The commit at rev ${f.body.rev} does not verify: ${!res.ok && res.error}`)
-  }
-}
 
 export default suite('sync.firehose', [
   happy(
@@ -57,7 +52,6 @@ export default suite('sync.firehose', [
       await t.recordFrames('event', mine)
       const actions = mine.map((f) => f.body.ops?.map((o: { action: string }) => o.action).join('+')).join(', ')
       t.check(actions === 'create, update, delete', `The commits carry ${actions}.`)
-      await checkCommits(t, after(), s.did)
     },
     plc,
   ),
@@ -91,7 +85,6 @@ export default suite('sync.firehose', [
       const mine = commits(after(), s.did)
       await t.recordFrames('event', mine)
       t.check(mine.length === 1 && mine[0]!.body.ops?.length === 3, `applyWrites sent ${mine.length} commits with ${mine.map((f) => f.body.ops?.length).join(', ')} ops.`)
-      await checkCommits(t, after(), s.did)
     },
     plc,
   ),
@@ -141,6 +134,36 @@ export default suite('sync.firehose', [
     t.check(first?.body.seq <= mine, `The replay starts at seq ${first?.body.seq}, after the write at ${mine}.`)
     t.check(replay.frames.some((f) => f.body.seq === mine), `The replay did not reach the write at seq ${mine}.`)
   }),
+
+  happy(
+    'a cursor older than the backfill window gets OutdatedCursor, then the oldest events kept',
+    async (t) => {
+      // Event stream spec: the first message is an info saying the cursor is too old, then the stream starts at the
+      // oldest available seq. The reference keeps one day by default. Moving the clock 8 days puts an old cursor outside
+      // the window of a PDS keeping up to a week, and a PDS keeping more is skipped.
+      const { s, sub: live, after } = await quietAccount(t, 'fhold')
+      const auth = { bearer: s.accessJwt }
+      t.ok(await t.procedure('com.atproto.repo.createRecord', { label: 'create before the move', setup: true, auth, body: { repo: s.did, collection: NOTE, rkey: 'old', record: note('old') } }))
+      await live.waitFor(() => commits(after(), s.did).length >= 1)
+      const old = commits(after(), s.did)[0]!.body.seq as number
+      await t.advanceClock(8 * 24 * 3600)
+      // A new session, since the one from before the move has expired.
+      const login = t.ok(await t.procedure('com.atproto.server.createSession', { label: 'createSession after the move', setup: true, body: { identifier: s.did, password: s.password } }))
+      t.ok(await t.procedure('com.atproto.repo.createRecord', { label: 'create after the move', setup: true, auth: { bearer: login.body.accessJwt }, body: { repo: s.did, collection: NOTE, rkey: 'new', record: note('new') } }))
+      await live.waitFor(() => commits(after(), s.did).length >= 2)
+      const fresh = commits(after(), s.did)[1]!.body.seq as number
+      const replay = await t.subscribe(old - 1)
+      await replay.waitFor((fs) => fs.some((f) => f.op === 1 && f.body.seq >= fresh), { timeout: 15000 })
+      const first = replay.frames[0]
+      if (first?.op === 1 && first.body.seq === old) t.skip('The PDS still holds events from 8 days ago, so the cursor is inside its backfill window.')
+      await t.recordFrames('first', first ? [first] : [])
+      t.check(first?.op === 1 && first.t === '#info' && first.body.name === 'OutdatedCursor', `The replay starts with ${first?.t ?? first?.body.error ?? 'nothing'}${first?.body.name ? ` ${first.body.name}` : ''}, not an #info OutdatedCursor.`)
+      const seqs = replay.frames.filter((f) => f.op === 1 && typeof f.body.seq === 'number').map((f) => f.body.seq as number)
+      t.check(!seqs.includes(old), `The replay sent seq ${old}, an event from before the backfill window.`)
+      t.check(seqs.includes(fresh), `The replay did not reach seq ${fresh}, the write after the move.`)
+    },
+    { needs: ['plc', 'clock'] },
+  ),
 
   sad('a cursor ahead of the server is FutureCursor', async (t) => {
     const sub = await t.subscribe(Number.MAX_SAFE_INTEGER)

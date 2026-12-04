@@ -13,19 +13,22 @@ const NOTE = 'com.example.ditto.note'
 const plc = { needs: ['plc' as const] }
 const note = (body: string) => ({ $type: NOTE, body })
 
-/** An account made with a subscription open, so the stream holds its whole history. */
+/**
+ * An account made with a subscription open, so the stream holds its whole history. A new account's chain starts with
+ * a #commit or a #sync holding its first commit, either of which the verifier chains from. The reference sends both.
+ */
 async function followed(t: Context, name: string) {
   const sub = await t.subscribe()
   const s = await t.createAccount(name)
-  await sub.waitFor((fs) => framesFor(fs, [s.did]).some((f) => f.t === '#commit'))
+  await sub.waitFor((fs) => framesFor(fs, [s.did]).some((f) => f.t === '#commit' || f.t === '#sync'))
   const mine = () => framesFor(sub.frames, [s.did]).filter((f) => f.op === 1)
-  return { s, sub, mine }
+  return { s, sub, mine, start: sub.frames.length }
 }
 
 /** Checks an account's frames with a fresh verifier and reports every problem. */
 async function verify(t: Context, did: string, frames: Frame[]) {
-  const key = await t.signingKey(did)
-  const verifier = new FirehoseVerifier(async () => key)
+  const keys = await t.signingKeys(did)
+  const verifier = new FirehoseVerifier(async () => keys, () => t.now() * 1000)
   for (const p of await verifier.checkAll(frames)) t.check(false, `${p.t} at seq ${p.seq}: ${p.error}`)
   return verifier
 }
@@ -66,13 +69,14 @@ export default suite('sync.verify', [
   happy(
     "a repo's commits verify as a relay checks them, inversion included",
     async (t) => {
-      const { s, sub, mine } = await followed(t, 'vfwrites')
+      const { s, sub, mine, start } = await followed(t, 'vfwrites')
       await writeHistory(t, s)
-      // The account's first commit, then one for each of the four writes.
-      await sub.waitFor(() => mine().filter((f) => f.t === '#commit').length >= 5)
-      await t.recordFrames('event', mine().filter((f) => f.t === '#commit').slice(1))
+      // One commit for each of the four writes, after whatever started the account's chain.
+      const written = () => framesFor(sub.frames.slice(start), [s.did]).filter((f) => f.t === '#commit')
+      await sub.waitFor(() => written().length >= 4)
+      await t.recordFrames('event', written())
       const verifier = await verify(t, s.did, mine())
-      t.check(mine().filter((f) => f.t === '#commit').length === 5, `The stream sent ${mine().filter((f) => f.t === '#commit').length} commits for 5 writes, the account's first included.`)
+      t.check(written().length === 4, `The stream sent ${written().length} commits for 4 writes.`)
 
       // The first commit has nothing to invert to. Each of the four writes after it is checked by inversion.
       t.check(verifier.inverted >= 4, `Only ${verifier.inverted} commits were checked by inverting their ops.`)
@@ -86,7 +90,7 @@ export default suite('sync.verify', [
   ),
 
   happy(
-    'a new account sends #identity, #account and its first commit in a chain the verifier accepts',
+    'a new account sends #identity, #account and the start of a chain the verifier accepts',
     async (t) => {
       const { s, sub, mine } = await followed(t, 'vfnew')
       await sub.waitFor(() => mine().some((f) => f.t === '#account'))
