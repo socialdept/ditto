@@ -8,7 +8,8 @@
 //   PUT  /_stubs/:id/respond        { nsid, status?, body?, delayMs?, headers? } sets the answer to one method.
 //   PUT  /_stubs/:id/files          { [path]: json } serves files under the stub's URL.
 //   GET  /_stubs/:id/calls          -> { calls } every XRPC call received, oldest first.
-//   GET  /_stubs/:id/info           -> { id, did, url, signingKey, httpsUrl? } for a stub, or for a run service by name.
+//   GET  /_stubs/:id/info           -> { id, did, url, signingKey, labelKey?, httpsUrl? } for a stub, or for a run service by
+//                                   name. labelKey is the hex key of the moderation service's #atproto_label method.
 //   PUT  /_stubs/:id/records        { collection, rkey, record } writes a record to the stub's own repo, signed with its
 //                                   DID's key. The stub then answers com.atproto.sync.getRecord for it with a proof.
 //   PUT  /_stubs/dns                { name, values } sets the TXT values of a name on the run's DNS server, see dns.ts.
@@ -32,7 +33,7 @@ import { StubRepo } from './repo.ts'
 
 type Answer = { status: number; body: unknown; delayMs: number; headers: Record<string, string> }
 type Call = { nsid: string; method: string; query: Record<string, string>; headers: Record<string, string>; body: unknown; at: string }
-type Stub = { did: string; url: string; signingKey: string; key?: Secp256k1Keypair; repo?: StubRepo; doc?: unknown; answers: Map<string, Answer>; files: Map<string, unknown>; calls: Call[] }
+type Stub = { did: string; url: string; signingKey: string; labelKey?: string; key?: Secp256k1Keypair; repo?: StubRepo; doc?: unknown; answers: Map<string, Answer>; files: Map<string, unknown>; calls: Call[] }
 
 const PORT = Number(process.env.PORT ?? 8080)
 const PLC = process.env.PLC_URL ?? 'http://plc:2582'
@@ -101,7 +102,7 @@ async function control(req: Request, parts: string[]): Promise<Response> {
 
 function info(id: string, stub: Stub) {
   const httpsUrl = TLS && !RUN_SERVICES.includes(id) ? `https://${CLIENTS_HOST}/${id}` : undefined
-  return { id, did: stub.did, url: stub.url, signingKey: stub.signingKey, ...(httpsUrl ? { httpsUrl } : {}) }
+  return { id, did: stub.did, url: stub.url, signingKey: stub.signingKey, ...(stub.labelKey ? { labelKey: stub.labelKey } : {}), ...(httpsUrl ? { httpsUrl } : {}) }
 }
 
 const failed = (err: unknown) => json({ error: 'InternalServerError', message: err instanceof Error ? err.message : String(err) }, 500)
@@ -177,13 +178,17 @@ async function runService(name: string): Promise<Stub> {
   const did = `did:web:${host}`
   const url = `https://${host}`
   const key = await Secp256k1Keypair.create({ exportable: true })
+  const method = (id: string, k: Secp256k1Keypair) => ({ id: `${did}#${id}`, type: 'Multikey', controller: did, publicKeyMultibase: k.did().replace('did:key:', '') })
+  // A labeler signs its labels, and its tokens as <did>#atproto_labeler, with a key of its own, as Ozone's DID does.
+  const label = name === 'ozone' ? await Secp256k1Keypair.create({ exportable: true }) : undefined
   const doc = {
     '@context': ['https://www.w3.org/ns/did/v1', 'https://w3id.org/security/multikey/v1', 'https://w3id.org/security/suites/secp256k1-2019/v1'],
     id: did,
-    verificationMethod: [{ id: `${did}#atproto`, type: 'Multikey', controller: did, publicKeyMultibase: key.did().replace('did:key:', '') }],
+    verificationMethod: [method('atproto', key), ...(label ? [method('atproto_label', label)] : [])],
     service: Object.entries(SERVICE_ENTRIES[name] ?? {}).map(([id, { type }]) => ({ id: `#${id}`, type, serviceEndpoint: url })),
   }
-  return { did, url, doc, signingKey: Buffer.from(await key.export()).toString('hex'), answers: new Map(), files: new Map(), calls: [] }
+  const hex = async (k: Secp256k1Keypair) => Buffer.from(await k.export()).toString('hex')
+  return { did, url, doc, signingKey: await hex(key), ...(label ? { labelKey: await hex(label) } : {}), answers: new Map(), files: new Map(), calls: [] }
 }
 
 if (TLS) {

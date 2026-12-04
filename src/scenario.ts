@@ -79,28 +79,32 @@ export class Stub {
    * stubs serve https.
    */
   readonly httpsUrl?: string
+  /** The hex secp256k1 key behind the DID's #atproto_label method, which only the moderation service has. */
+  readonly labelKey?: string
 
   constructor(
     private base: string,
-    info: { id: string; did: string; url: string; signingKey: string; httpsUrl?: string },
+    info: { id: string; did: string; url: string; signingKey: string; labelKey?: string; httpsUrl?: string },
   ) {
     this.id = info.id
     this.did = info.did
     this.url = info.url
     this.signingKey = info.signingKey
+    this.labelKey = info.labelKey
     this.httpsUrl = info.httpsUrl
   }
 
   /**
    * A service auth token from the stub's DID, signed with its #atproto key as a PDS would issue one for an account, or
-   * with `signingKey` in its place to forge one.
+   * with `signingKey` in its place to forge one. `iss` replaces the stub's DID as the issuer, such as
+   * `<did>#atproto_labeler`. A null `lxm` leaves the claim out.
    */
-  async serviceAuth(aud: string, lxm: string, opts: { expiresInSec?: number; signingKey?: string } = {}): Promise<string> {
+  async serviceAuth(aud: string, lxm: string | null, opts: { expiresInSec?: number; signingKey?: string; iss?: string } = {}): Promise<string> {
     const expiresInSec = opts.expiresInSec ?? 60
     const key = await Secp256k1Keypair.import(opts.signingKey ?? this.signingKey)
     const now = Math.floor(Date.now() / 1000)
     const part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
-    const input = `${part({ typ: 'JWT', alg: 'ES256K' })}.${part({ iss: this.did, aud, lxm, iat: now, exp: now + expiresInSec, jti: crypto.randomUUID() })}`
+    const input = `${part({ typ: 'JWT', alg: 'ES256K' })}.${part({ iss: opts.iss ?? this.did, aud, ...(lxm === null ? {} : { lxm }), iat: now, exp: now + expiresInSec, jti: crypto.randomUUID() })}`
     return `${input}.${Buffer.from(await key.sign(new TextEncoder().encode(input))).toString('base64url')}`
   }
 
