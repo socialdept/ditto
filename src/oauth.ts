@@ -150,3 +150,54 @@ export class OAuth {
     return { tokens: res.body as Tokens, back }
   }
 }
+
+/**
+ * A confidential client: its metadata is served from an https stub, and it authenticates to the token endpoint with
+ * private_key_jwt, a client assertion signed with a key its metadata publishes in `jwks`.
+ */
+export class ConfidentialClient {
+  private constructor(
+    private key: CryptoKeyPair,
+    readonly jwk: Jwk,
+    readonly base: string,
+  ) {}
+
+  static async create(base: string, kid = 'ditto-1') {
+    const key = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as CryptoKeyPair
+    const { kty, crv, x, y } = (await crypto.subtle.exportKey('jwk', key.publicKey)) as Jwk
+    return new ConfidentialClient(key, { kty: kty!, crv: crv!, x: x!, y: y!, kid, alg: 'ES256', use: 'sig' }, base)
+  }
+
+  get clientId() {
+    return `${this.base}/client-metadata.json`
+  }
+
+  get redirectUri() {
+    return `${this.base}/cb`
+  }
+
+  metadata(scope = 'atproto transition:generic') {
+    return {
+      client_id: this.clientId,
+      client_name: 'ditto confidential client',
+      redirect_uris: [this.redirectUri],
+      response_types: ['code'],
+      grant_types: ['authorization_code', 'refresh_token'],
+      scope,
+      application_type: 'web',
+      token_endpoint_auth_method: 'private_key_jwt',
+      token_endpoint_auth_signing_alg: 'ES256',
+      dpop_bound_access_tokens: true,
+      jwks: { keys: [this.jwk] },
+    }
+  }
+
+  /** The form fields that authenticate one request. `with` signs with another client's key under this kid. */
+  async assertion(aud: string, iat: number, opts: { jti?: string; with?: ConfidentialClient } = {}): Promise<Record<string, string>> {
+    const header = { alg: 'ES256', typ: 'JWT', kid: this.jwk.kid }
+    const payload = { iss: this.clientId, sub: this.clientId, aud, jti: opts.jti ?? random(16), iat, exp: iat + 60 }
+    const input = `${json64(header)}.${json64(payload)}`
+    const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, (opts.with ?? this).key.privateKey, new TextEncoder().encode(input))
+    return { client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: `${input}.${b64url(sig)}` }
+  }
+}
