@@ -55,6 +55,8 @@ export class OAuth {
   /** The last DPoP proof sent, for replay checks. */
   lastProof = ''
   resource = ''
+  /** Headers every call of this client carries, such as the X-Forwarded-For of a client address. */
+  headers: Record<string, string> = {}
   private nonces = new Map<string, string>()
 
   private constructor(
@@ -80,7 +82,7 @@ export class OAuth {
       const nonce = proof.nonce === false ? undefined : (proof.nonce ?? this.nonces.get('as'))
       const dpop = proof.proof ?? (await (proof.key ?? this.key).proof('POST', this.issuer + path, { nonce, iat: proof.iat ?? this.t.now(), jwk: proof.jwk }))
       this.lastProof = dpop
-      const res = await this.t.http('POST', path, { form, headers: { dpop }, quiet: true, label: step.label, setup: step.setup, ignore: step.ignore })
+      const res = await this.t.http('POST', path, { form, headers: { ...this.headers, dpop }, quiet: true, label: step.label, setup: step.setup, ignore: step.ignore })
       if (res.headers['dpop-nonce']) this.nonces.set('as', res.headers['dpop-nonce'])
       return res
     }
@@ -97,7 +99,7 @@ export class OAuth {
       const nonce = proof.nonce === false ? undefined : (proof.nonce ?? this.nonces.get('rs'))
       const dpop = proof.proof ?? (await (proof.key ?? this.key).proof(htm, `${this.resource}/xrpc/${nsid}`, { nonce, accessToken, iat: proof.iat ?? this.t.now(), jwk: proof.jwk }))
       this.lastProof = dpop
-      const res = await this.t[kind](nsid, { ...opts, auth: { header: `DPoP ${accessToken}` }, headers: { dpop }, quiet: true })
+      const res = await this.t[kind](nsid, { ...opts, auth: { header: `DPoP ${accessToken}` }, headers: { ...this.headers, dpop }, quiet: true })
       if (res.headers['dpop-nonce']) this.nonces.set('rs', res.headers['dpop-nonce'])
       return res
     }
@@ -132,7 +134,7 @@ export class OAuth {
   async authorize(account: Session, requestUri: string, client = clientId(), consent: 'accept' | 'reject' = 'accept'): Promise<Authorized> {
     const def = this.t.target.signIn
     if (!def) throw new Error(`${this.t.target.name} declares no OAuth sign-in.`)
-    const back = await signIn(def, { url: this.t.target.url, issuer: this.issuer, clientId: client, requestUri, handle: account.handle, did: account.did, password: account.password, consent })
+    const back = await signIn(def, { url: this.t.target.url, issuer: this.issuer, clientId: client, requestUri, handle: account.handle, did: account.did, password: account.password, consent, headers: this.headers })
     return { code: back.searchParams.get('code') ?? undefined, state: back.searchParams.get('state') ?? undefined, iss: back.searchParams.get('iss') ?? undefined, error: back.searchParams.get('error') ?? undefined }
   }
 

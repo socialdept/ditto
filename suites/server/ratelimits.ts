@@ -1,4 +1,5 @@
-import { happy, sad, suite } from '../../src/scenario.ts'
+import { OAuth } from '../../src/oauth.ts'
+import { happy, sad, suite, type Context, type Session } from '../../src/scenario.ts'
 
 // The reference PDS's rate limits, on with PDS_RATE_LIMITS_ENABLED. They need `ratelimits` in the candidate's services,
 // and a run of their own: every other scenario calls from one address, which the global limit of 3000 calls in 5 minutes
@@ -6,12 +7,24 @@ import { happy, sad, suite } from '../../src/scenario.ts'
 // on its private network, as ditto is.
 
 const needs = { needs: ['ratelimits' as const] }
+const oauthNeeds = { needs: ['ratelimits' as const, 'oauth' as const] }
 
 /** A documentation address no other scenario uses. */
 const address = () => `2001:db8::${Math.floor(Math.random() * 0xffff).toString(16)}:${Math.floor(Math.random() * 0xffff).toString(16)}`
 const from = (ip: string) => ({ 'x-forwarded-for': ip })
 
 const SESSION = 'com.atproto.server.createSession'
+
+/** Signs in through OAuth with this password, from the client's address. Whether the server gave a code. */
+async function oauthSignIn(t: Context, client: OAuth, account: Session, password: string) {
+  const { requestUri } = await client.par(account, {}, { setup: true })
+  if (!requestUri) return false
+  try {
+    return !!(await client.authorize({ ...account, password }, requestUri)).code
+  } catch {
+    return false
+  }
+}
 
 export default suite('server.ratelimits', [
   sad(
@@ -98,5 +111,52 @@ export default suite('server.ratelimits', [
       t.check(res.headers['ratelimit-policy'] === '3000;w=300', `RateLimit-Policy is ${res.headers['ratelimit-policy']}.`)
     },
     needs,
+  ),
+  happy(
+    'a call with the bypass key counts toward no limit',
+    async (t) => {
+      const key = t.target.rateLimitBypassKey
+      if (!key) return t.check(false, `${t.target.name} names no rate limit bypass key.`)
+      const s = await t.createAccount('rlbypass')
+      const ip = address()
+      for (let i = 1; i <= 31; i++) {
+        t.fails(await t.procedure(SESSION, { label: `attempt ${i} with the key`, setup: i < 31, headers: { ...from(ip), 'x-ratelimit-bypass': key }, body: { identifier: s.handle, password: 'not-the-password' } }), 401)
+      }
+      const after = t.fails(await t.procedure(SESSION, { label: 'attempt without the key', headers: from(ip), body: { identifier: s.handle, password: 'not-the-password' } }), 401)
+      t.check(after.headers['ratelimit-remaining'] === '29', `The first attempt without the key carries RateLimit-Remaining ${after.headers['ratelimit-remaining']}.`)
+    },
+    needs,
+  ),
+
+  sad(
+    'OAuth sign-in allows 25 attempts in 5 minutes for an identifier from one address',
+    async (t) => {
+      const s = await t.createAccount('rloauth')
+      const client = await OAuth.start(t)
+      client.headers = from(address())
+      for (let i = 1; i <= 25; i++) {
+        t.check(!(await oauthSignIn(t, client, s, 'not-the-password')), `Attempt ${i}, with a wrong password, signed in.`)
+      }
+      t.check(!(await oauthSignIn(t, client, s, s.password)), 'Attempt 26, with the right password, signed in.')
+      client.headers = from(address())
+      t.check(await oauthSignIn(t, client, s, s.password), 'Signing in from another address did not give a code.')
+    },
+    oauthNeeds,
+  ),
+
+  sad(
+    'PAR allows 50 in 5 minutes for a public client from one address',
+    async (t) => {
+      const client = await OAuth.start(t)
+      client.headers = from(address())
+      for (let i = 1; i <= 50; i++) {
+        t.ok((await client.par(undefined, {}, { label: `PAR ${i}`, setup: true })).res)
+      }
+      const over = t.fails((await client.par(undefined, {}, { label: 'PAR 51' })).res, 429, 'rate_limit_exceeded')
+      t.check(Number(over.headers['retry-after']) > 0, `Retry-After is ${over.headers['retry-after']}.`)
+      client.headers = from(address())
+      t.ok((await client.par(undefined, {}, { label: 'PAR from another address' })).res)
+    },
+    oauthNeeds,
   ),
 ])

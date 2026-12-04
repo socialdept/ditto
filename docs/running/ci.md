@@ -56,6 +56,13 @@ Each scenario calls from addresses of its own in `2001:db8::/32`, sent as `X-For
 because ditto reaches it from the private network, which the reference trusts as a proxy by default. A PDS that reads
 the client address some other way counts every scenario as one address.
 
+Each run makes a rate limit bypass key, `DITTO_RATE_LIMIT_BYPASS_KEY`, which the Bluesky PDSes take as
+`PDS_RATE_LIMIT_BYPASS_KEY`. A candidate with its own setting for it gets it through `--env`, quoted so compose fills it in:
+
+```sh
+bun src/cli.ts ci cocoon --image my-fork --env MY_RATE_LIMITS=true --env 'MY_BYPASS_KEY=${DITTO_RATE_LIMIT_BYPASS_KEY}' --services ratelimits --suite server.ratelimits
+```
+
 ## Moving the clock
 
 Scenarios marked `needs: ['clock']`, such as the token and session lifetimes in `oauth.lifetimes`, move the PDS's clock forward past a limit. ditto writes the offset to the target's clock file as `+<seconds>`, the format [libfaketime](https://github.com/wolfcw/libfaketime) reads, and only ever moves it forward, then waits 100 ms before the next call. These scenarios run after every other one, one at a time.
