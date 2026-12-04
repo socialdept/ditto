@@ -54,8 +54,17 @@ async function compose(net: Network, args: string[], quiet = true) {
   return { out, err: err.trim(), code }
 }
 
+/**
+ * A /24 for the run's network, picked at random from 10.200.0.0 to 10.249.255.0 so runs side by side rarely share one.
+ * The stubs take .53, as the network's DNS server, and every other container gets an address from the upper half.
+ */
+export function subnet(rand = Math.random) {
+  const prefix = `10.${200 + Math.floor(rand() * 50)}.${Math.floor(rand() * 256)}`
+  return { DITTO_SUBNET: `${prefix}.0/24`, DITTO_IP_RANGE: `${prefix}.128/25`, DITTO_DNS_IP: `${prefix}.53` }
+}
+
 /** The run services the network's Bluesky PDSes are set up with, as in ci/compose.yml. */
-const BLUESKY_SERVICES = ['tls', 'appview', 'ozone']
+const BLUESKY_SERVICES = ['tls', 'appview', 'ozone', 'dns']
 
 /** The implementations `ditto ci` can start to compare with. */
 export const COMPARABLE = ['bluesky']
@@ -66,6 +75,7 @@ export async function up(file: string, image?: string, compare = false, candidat
   const tlsDir = await mkdtemp(join(tmpdir(), 'ditto-tls-'))
   await makeTls(tlsDir)
   const env: Record<string, string> = {
+    ...subnet(),
     DITTO_TLS_DIR: tlsDir,
     // The stubs service runs the repo's own code, mounted like the run's container.
     DITTO_ROOT: resolve(import.meta.dir, '..'),
@@ -85,7 +95,13 @@ export async function up(file: string, image?: string, compare = false, candidat
     await Bun.write(net.override, `services:\n  candidate:\n    environment:\n${Object.entries(candidateEnv).map(([k, v]) => `      ${JSON.stringify(k)}: ${JSON.stringify(v)}\n`).join('')}`)
   }
   console.log(`Starting ${project}: ${basename(file, '.yml')}, ${compare ? 'a Bluesky PDS to compare with, ' : ''}a partner, PLC and Mailpit`)
-  const res = await compose(net, ['up', '-d', '--wait', '--wait-timeout', String(WAIT_SECONDS)])
+  let res = await compose(net, ['up', '-d', '--wait', '--wait-timeout', String(WAIT_SECONDS)])
+  // A subnet another network on the host already uses refuses the network, so the run tries a few more.
+  for (let tries = 0; res.code !== 0 && /overlap|address already in use/i.test(res.err) && tries < 4; tries++) {
+    await compose(net, ['down', '-v', '--remove-orphans', '--timeout', '5'])
+    Object.assign(env, subnet())
+    res = await compose(net, ['up', '-d', '--wait', '--wait-timeout', String(WAIT_SECONDS)])
+  }
   if (res.code !== 0) {
     const error = new Error(`The network did not become healthy within ${WAIT_SECONDS} s.\n${res.err}`) as Error & { network: Network }
     error.network = net
