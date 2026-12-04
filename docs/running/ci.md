@@ -18,7 +18,7 @@ The candidate is a built-in name (`cocoon` or `bluesky`) or the path of a compos
 | `ditto.expectations` | Where the image keeps its `.ditto.yml`. Default `/.ditto.yml`. |
 | `ditto.implementation` | `bluesky` gives the candidate ditto's known results and sign-in steps for the Bluesky PDS. Optional. |
 | `ditto.clock` | The file the candidate reads its clock offset from, under `/clock`, such as `/clock/candidate`. Mount the `clock` volume at `/clock`. The image can carry the label itself, so only builds that can move their clock claim one. Without it, the scenarios that move a clock are skipped. See [Moving the clock](#moving-the-clock). |
-| `ditto.services` | The run services the candidate is set up with, separated by spaces: `tls` when it trusts the run's CA, `relay`, `ozone`, `reports` or `appview` when its settings point at that service, and `dns` when it looks names up on the run's DNS server. Scenarios that need one are skipped on a candidate without it. See [Run services and https](#run-services-and-https). |
+| `ditto.services` | The run services the candidate is set up with, separated by spaces: `tls` when it trusts the run's CA, `relay`, `ozone`, `reports` or `appview` when its settings point at that service, `ratelimits` when it enforces the reference's rate limits, and `dns` when it looks names up on the run's DNS server. Scenarios that need one are skipped on a candidate without it. See [Run services and https](#run-services-and-https). |
 
 The candidate gets the admin password from `DITTO_ADMIN_PASSWORD`, the PLC directory at `http://plc:2582` and SMTP at `mailpit:1025`. Everything speaks plain HTTP by container name, except the run services below.
 
@@ -42,6 +42,20 @@ The stubs also answer DNS on port 53, for TXT records scenarios set with `t.txt(
 
 Each run gets a subnet of its own between `10.200.0.0/24` and `10.249.255.0/24`, and the stubs take its `.53` address, given to the compose files as `DITTO_DNS_IP`. A PDS uses the server with `dns: ['${DITTO_DNS_IP}']`. Docker's own resolver still answers container names and sends every other name to it. Then add `dns` to the candidate's `ditto.services` label, as `ci/candidates/bluesky.yml` does. If the subnet picked is already in use on the host, `ditto ci` picks another.
 
+## Rate limits
+
+`server.ratelimits` checks the reference PDS's rate limits. They are off in the candidate files, since every other
+scenario calls from one address and the limit of 3000 calls in 5 minutes for an address would stop a full run. Run the
+suite on its own, with limits on and `ratelimits` added to the services:
+
+```sh
+bun src/cli.ts ci bluesky --env PDS_RATE_LIMITS_ENABLED=true --services ratelimits --suite server.ratelimits
+```
+
+Each scenario calls from addresses of its own in `2001:db8::/32`, sent as `X-Forwarded-For`. The PDS believes the header
+because ditto reaches it from the private network, which the reference trusts as a proxy by default. A PDS that reads
+the client address some other way counts every scenario as one address.
+
 ## Moving the clock
 
 Scenarios marked `needs: ['clock']`, such as the token and session lifetimes in `oauth.lifetimes`, move the PDS's clock forward past a limit. ditto writes the offset to the target's clock file as `+<seconds>`, the format [libfaketime](https://github.com/wolfcw/libfaketime) reads, and only ever moves it forward, then waits 100 ms before the next call. These scenarios run after every other one, one at a time.
@@ -56,7 +70,7 @@ An image without a `.ditto.yml` of its own can get one from the candidate file, 
 | --- | --- |
 | `--image <image>` | The candidate image to test, such as a fork's build. Sets `DITTO_CANDIDATE_IMAGE` for the compose file. |
 | `--env <key=value>` | Sets an environment variable on the candidate's container, on top of the candidate file's. Repeat it for more. A fork uses it for settings upstream does not have, such as a development mode that lets it reach the stub services. |
-| `--services <names>` | Adds run services (`tls`, `relay`, `ozone`, `reports`, `appview`, `dns`) to the ones the candidate file's `ditto.services` label lists. A fork set up with a service upstream has no setting for passes it here, with the settings in `--env`. |
+| `--services <names>` | Adds run services (`tls`, `relay`, `ozone`, `reports`, `appview`, `dns`, `ratelimits`) to the ones the candidate file's `ditto.services` label lists. A fork set up with a service upstream has no setting for passes it here, with the settings in `--env`. |
 | `--compare bluesky` | Start a Bluesky PDS and compare the candidate with it. Its own spec results are shown, from its known results in [`ci/bluesky.ditto.yml`](../../ci/bluesky.ditto.yml), and do not change the exit status. |
 | `--logs <file>` | Where a failed run writes the service logs. |
 | `--keep` | Leave the network running after the run, to look into it. |

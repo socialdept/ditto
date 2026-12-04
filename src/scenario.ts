@@ -22,7 +22,7 @@ export const emailDomain = (target: string) => `${target}.ditto-mail.test`
 /** How long ditto waits after moving a clock. A PDS reading its clock file on a timer must read it at least this often. */
 export const CLOCK_SETTLE_MS = 100
 
-export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth' | 'stubs' | 'clock' | 'tls' | 'relay' | 'ozone' | 'reports' | 'appview' | 'dns'
+export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth' | 'stubs' | 'clock' | 'tls' | 'relay' | 'ozone' | 'reports' | 'appview' | 'dns' | 'ratelimits'
 
 export type Scenario = {
   /** Stable id used by .ditto.yml, the suite name plus a slug of the title unless given. */
