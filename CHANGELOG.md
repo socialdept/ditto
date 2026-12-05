@@ -2,6 +2,12 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.13
+
+### Added
+- **GREASE scenarios.** `grease.records` and `grease.xrpc` send what the spec allows and the reference's own clients never send: fields with random names and values in records, which must come back byte for byte with the CID their content gives, an unknown `$type` in an open union, random record keys, query parameters and body fields no lexicon defines, and handles in mixed case.
+- **Random values from a seed.** `t.random` gives a scenario values from the run's seed, the same on every target. Each run prints its seed, and `--seed` replays one.
+
 ## Version 0.2.12
 
 ### Added
