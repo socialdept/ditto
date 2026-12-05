@@ -47,6 +47,19 @@ export default suite('server.sessions', [
 - `race(t, [call, call])`, imported from `src/scenario.ts`, sends two calls at once and returns them with the accepted one first, since which one wins changes from run to run.
 - `t.subscribe(cursor?)` opens subscribeRepos, and `t.recordFrames(label, frames)` adds frames to the comparison, one entry each. Subscriptions close when the scenario ends.
 
+## Random values
+
+`t.random` gives values from the run's seed, the same on every target, so their calls still line up in the diff. Every run prints its seed, and `--seed <text>` runs with that seed again to replay a failure. Each scenario's sequence comes from the seed and the scenario's id, so adding a scenario leaves the others' values as they were.
+
+| Method | Gives |
+| --- | --- |
+| `next()`, `int(min, max)`, `bool()`, `pick(items)` | Numbers, a choice from a list |
+| `string(length, alphabet)` | Text from those characters |
+| `rkey()` | A record key from every character the spec allows |
+| `fieldName()` | A field name no lexicon is likely to use |
+| `value(depth)`, `fields(count, depth)` | Data model values as JSON: Unicode strings, safe integers, booleans, null, `$bytes`, and arrays and objects of them |
+| `mixCase(text)` | The same text with the case of its letters changed |
+
 ## What to expect
 
 A check states what the spec, a lexicon or an RFC the spec relies on requires, and only that, because the checks are what judge a PDS. A status code the spec gives is a check. An error name is a check when the lexicon declares it. Anything an implementation chooses for itself, such as an undeclared error name or an optional field, is left to a comparison with `--compare`. Say in a comment which part of the spec a check comes from.

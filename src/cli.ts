@@ -11,6 +11,7 @@ import { COMPARABLE, candidateFile, down, logs, targets as ciTargets, up, type N
 import { docker } from './docker.ts'
 import { baseline, loadExpectations, scenarioMatches, type Expectation } from './expectations.ts'
 import { junit } from './junit.ts'
+import { newSeed } from './random.ts'
 import { details, line, summary, unused } from './report.ts'
 import { failed, run, type ScenarioResult } from './runner.ts'
 import type { Scenario, Suite } from './scenario.ts'
@@ -42,6 +43,7 @@ Options:
   --grep <text>                  Only scenarios whose title contains this
   --kind <happy|sad>             Only happy or only sad paths
   --concurrency <n>              Scenarios run at once (default 4)
+  --seed <text>                  The seed for scenarios' random values, printed by every run, to replay one
   --json <file>                  Write the full results, every call included, to this file
   --junit <file>                 Write JUnit XML for CI, one test case per scenario and target
   --timings                      Show response times per method and target
@@ -70,6 +72,7 @@ const { values, positionals } = parseArgs({
     grep: { type: 'string' },
     kind: { type: 'string' },
     concurrency: { type: 'string' },
+    seed: { type: 'string' },
     json: { type: 'string' },
     junit: { type: 'string' },
     timings: { type: 'boolean' },
@@ -258,10 +261,13 @@ async function main(): Promise<number> {
   for (const c of judged) {
     if (c.expectationSet) console.log(`Expectations for ${c.name} from ${c.expectationSet.source}, ${c.expectationSet.expectations.length} entries`)
   }
+  const seed = values.seed || newSeed()
+  console.log(`Seed ${seed}`)
   console.log('')
   const { results, used } = await run(scenarios, judged, {
     partner,
     compareWith,
+    seed,
     concurrency: Number(values.concurrency ?? 4),
     onResult: (r) => console.log(line(r)),
   })

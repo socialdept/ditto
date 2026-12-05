@@ -11,6 +11,7 @@ These work with `run` and with `ci`.
 | `--grep <text>` | Only scenarios whose title contains this. |
 | `--kind happy\|sad` | Only happy paths or only sad paths. |
 | `--concurrency <n>` | Scenarios run at once. Default 4. |
+| `--seed <text>` | The seed for scenarios' random values. Every run prints the one it used, so a failure can be replayed with it. |
 | `--expectations [name=]<file>` | A target's [.ditto.yml](../expectations/ditto-yml.md) from disk. The name can be left out when one target is under test. |
 | `--write-expectations <file>` | Add a `fail` entry for every scenario the target fails against the spec, keeping existing entries. |
 | `--json <file>` | Write the full results, every normalized call included. |

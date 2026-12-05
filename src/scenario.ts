@@ -7,6 +7,7 @@ import { DEFAULT_CODES } from './expectations.ts'
 import { messages } from './mail.ts'
 import { readCar } from '@atproto/repo'
 import { Subscription, framesFor, type Frame } from './firehose.ts'
+import { Random } from './random.ts'
 import { FirehoseVerifier } from './verify-firehose.ts'
 import { checkFrame, checkResponse, type LexiconProblem } from './lexicon.ts'
 import type { Target } from './targets.ts'
@@ -211,6 +212,8 @@ export class Context {
   private accounts: string[] = []
   private xrpc: Xrpc
   private partnerContext?: Context
+  /** Values from the run's seed for this scenario, the same on every target. The runner sets it. */
+  random: Random
 
   /**
    * @param tag Short text unique to this run and scenario, shared by every target, so names line up in the diff.
@@ -225,6 +228,7 @@ export class Context {
   ) {
     this.xrpc = new Xrpc(target)
     this.calls = owner?.calls ?? []
+    this.random = owner?.random ?? new Random(tag)
   }
 
   /**

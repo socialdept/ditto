@@ -5,6 +5,7 @@
 import { compare, type Entry, type Finding } from './compare.ts'
 import { entriesFor, findingMatches, type Expectation } from './expectations.ts'
 import { Normalizer } from './normalize.ts'
+import { Random } from './random.ts'
 import { Context, ExpectationFailed, ScenarioSkipped, emailDomain, ownerSuffix, type Call, type Scenario } from './scenario.ts'
 import type { Target } from './targets.ts'
 
@@ -53,8 +54,9 @@ export type ScenarioResult = {
   skipped?: string
 }
 
-async function runOne(scenario: Scenario, target: Target, tag: string, partner?: Target): Promise<TargetRun> {
+async function runOne(scenario: Scenario, target: Target, tag: string, partner?: Target, seed?: string): Promise<TargetRun> {
   const t = new Context(target, tag, partner)
+  if (seed) t.random = new Random(`${seed}:${scenario.id}`)
   const started = performance.now()
   let outcome: TargetRun['outcome'] = 'passed'
   let reason: string | undefined
@@ -180,7 +182,7 @@ const pickEntry = (e: Expectation) => ({ status: e.status, reason: e.reason, bug
 export async function run(
   scenarios: Scenario[],
   targets: Target[],
-  opts: { concurrency?: number; partner?: Target; compareWith?: Target; onResult?: (r: ScenarioResult) => void } = {},
+  opts: { concurrency?: number; partner?: Target; compareWith?: Target; seed?: string; onResult?: (r: ScenarioResult) => void } = {},
 ): Promise<{ results: ScenarioResult[]; used: Set<Expectation> }> {
   const used = new Set<Expectation>()
   const runId = Math.random().toString(36).slice(2, 6)
@@ -208,8 +210,8 @@ export async function run(
       skips.forEach((s) => s && used.add(s))
       const running = targets.filter((_, n) => !skips[n])
       const runs: Awaited<ReturnType<typeof runOne>>[] = []
-      if (scenario.alone) for (const t of running) runs.push(await runOne(scenario, t, tag, opts.partner))
-      else runs.push(...(await Promise.all(running.map((t) => runOne(scenario, t, tag, opts.partner)))))
+      if (scenario.alone) for (const t of running) runs.push(await runOne(scenario, t, tag, opts.partner, opts.seed))
+      else runs.push(...(await Promise.all(running.map((t) => runOne(scenario, t, tag, opts.partner, opts.seed)))))
       const baseRun = base ? runs[running.indexOf(base)] : undefined
       results[i] = {
         id: scenario.id,
