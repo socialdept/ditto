@@ -189,8 +189,8 @@ export async function run(
   const results: ScenarioResult[] = new Array(scenarios.length)
   const base = opts.compareWith
   // Scenarios that move a clock run last and one at a time: a jump in time would reach anything running beside them. So
-  // do scenarios marked alone, which change something every scenario shares.
-  const moves = (s: Scenario) => (s.needs?.includes('clock') || s.alone) ?? false
+  // do scenarios that restart a PDS, and scenarios marked alone, which change something every scenario shares.
+  const moves = (s: Scenario) => (s.needs?.some((n) => n === 'clock' || n === 'restart' || n === 'backup') || s.alone) ?? false
   const indexes = scenarios.map((_, i) => i)
   const timed = indexes.filter((i) => moves(scenarios[i]!))
   const queue = indexes.filter((i) => !moves(scenarios[i]!))
@@ -199,7 +199,7 @@ export async function run(
     for (let i = queue.shift(); i !== undefined; i = queue.shift()) {
       const scenario = scenarios[i]!
       const tag = `${runId}${i.toString(36)}`
-      const missing = (scenario.needs ?? []).filter((need) => (need === 'partner' ? !opts.partner : targets.some((t) => !{ admin: t.adminPassword, plc: t.plc, mail: t.mail, oauth: t.signIn, stubs: t.stubs, clock: t.clock }[need as string] && !(t.stubs && t.services?.includes(need)))))
+      const missing = (scenario.needs ?? []).filter((need) => (need === 'partner' ? !opts.partner : targets.some((t) => !{ admin: t.adminPassword, plc: t.plc, mail: t.mail, oauth: t.signIn, stubs: t.stubs, clock: t.clock, restart: t.operator, backup: t.operator?.backup }[need as string] && !(t.stubs && t.services?.includes(need)))))
       if (missing.length) {
         results[i] = { id: scenario.id, suite: scenario.suite, title: scenario.title, kind: scenario.kind, targets: [], skipped: `Needs ${missing.join(', ')} on every target.` }
         opts.onResult?.(results[i]!)
@@ -210,7 +210,7 @@ export async function run(
       skips.forEach((s) => s && used.add(s))
       const running = targets.filter((_, n) => !skips[n])
       const runs: Awaited<ReturnType<typeof runOne>>[] = []
-      if (scenario.alone) for (const t of running) runs.push(await runOne(scenario, t, tag, opts.partner, opts.seed))
+      if (scenario.alone || scenario.needs?.some((n) => n === 'restart' || n === 'backup')) for (const t of running) runs.push(await runOne(scenario, t, tag, opts.partner, opts.seed))
       else runs.push(...(await Promise.all(running.map((t) => runOne(scenario, t, tag, opts.partner, opts.seed)))))
       const baseRun = base ? runs[running.indexOf(base)] : undefined
       results[i] = {

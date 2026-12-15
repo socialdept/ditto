@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { docker, fromContainer } from './docker.ts'
 import { IMPLEMENTATIONS, type Implementation, type Target, type TargetsFile } from './targets.ts'
+import type { OperatorAnswer, OperatorRequest } from './operator.ts'
 import { makeTls } from './tls.ts'
 
 const root = join(import.meta.dir, '..')
@@ -29,6 +30,8 @@ export type Network = {
   override?: string
   /** The run's CA and the stubs' certificate (src/tls.ts), mounted into the stubs and, the CA only, into each PDS. */
   tlsDir: string
+  /** The folder operator requests go through (src/operator.ts), mounted at /control in the run's container. */
+  controlDir: string
 }
 
 /** A built-in candidate's name, such as cocoon, or the path of a compose file. */
@@ -73,6 +76,7 @@ export const COMPARABLE = ['bluesky']
 export async function up(file: string, image?: string, compare = false, candidateEnv: Record<string, string> = {}): Promise<Network> {
   const project = `ditto-ci-${secret().slice(0, 8)}`
   const tlsDir = await mkdtemp(join(tmpdir(), 'ditto-tls-'))
+  const controlDir = await mkdtemp(join(tmpdir(), 'ditto-control-'))
   await makeTls(tlsDir)
   const env: Record<string, string> = {
     ...subnet(),
@@ -89,7 +93,7 @@ export async function up(file: string, image?: string, compare = false, candidat
     // DITTO_DEFAULT_IMAGE tells a candidate file its own default image runs, for settings only that image needs.
     ...(image ? { DITTO_CANDIDATE_IMAGE: image } : { DITTO_DEFAULT_IMAGE: '1' }),
   }
-  const net: Network = { project, network: `${project}_default`, clockVolume: `${project}_clock`, file, env, compare, tlsDir }
+  const net: Network = { project, network: `${project}_default`, clockVolume: `${project}_clock`, file, env, compare, tlsDir, controlDir }
   if (Object.keys(candidateEnv).length) {
     // JSON strings are YAML strings, so values need no further quoting.
     net.override = join(await mkdtemp(join(tmpdir(), 'ditto-')), 'candidate-env.yml')
@@ -134,18 +138,25 @@ export async function targets(net: Network): Promise<TargetsFile> {
         ...(implementation ? { implementation } : {}),
         ...(labels['ditto.clock'] ? { clock: labels['ditto.clock'] } : {}),
         ...(labels['ditto.services'] ? { services: labels['ditto.services'].split(/[\s,]+/).filter(Boolean) } : {}),
+        operator: { dir: CONTROL_DIR, service: 'candidate', backup: !!labels['ditto.data'] },
         expectationSet: await fromContainer(net.project, 'candidate'),
       },
-      ...(net.compare ? [bluesky('bluesky', 'ref', '/clock/ref')] : []),
+      ...(net.compare ? [{ ...bluesky('bluesky', 'ref', '/clock/ref'), operator: { dir: CONTROL_DIR, service: 'ref', backup: true } }] : []),
       bluesky('partner', 'partner'),
     ],
   }
 }
 
-async function serviceLabels(net: Network, service: string): Promise<Record<string, string>> {
-  const ps = await docker(['ps', '-q', '--filter', `label=com.docker.compose.project=${net.project}`, '--filter', `label=com.docker.compose.service=${service}`])
+async function containerId(net: Network, service: string): Promise<string> {
+  // -a, since a stopped container keeps its id and labels.
+  const ps = await docker(['ps', '-aq', '--filter', `label=com.docker.compose.project=${net.project}`, '--filter', `label=com.docker.compose.service=${service}`, '--filter', 'label=com.docker.compose.oneoff=False'])
   const id = new TextDecoder().decode(ps.out).trim().split('\n')[0]
-  if (!id) throw new Error(`${net.file} has no running service named ${service}.`)
+  if (!id) throw new Error(`${net.file} has no service named ${service}.`)
+  return id
+}
+
+async function serviceLabels(net: Network, service: string): Promise<Record<string, string>> {
+  const id = await containerId(net, service)
   const inspect = await docker(['inspect', '-f', '{{json .Config.Labels}}', id])
   return (JSON.parse(new TextDecoder().decode(inspect.out) || 'null') as Record<string, string> | null) ?? {}
 }
@@ -163,4 +174,88 @@ export async function down(net: Network) {
   await compose(net, ['down', '-v', '--rmi', 'local', '--remove-orphans', '--timeout', '5'])
   if (net.override) await rm(dirname(net.override), { recursive: true, force: true })
   await rm(net.tlsDir, { recursive: true, force: true })
+  await rm(net.controlDir, { recursive: true, force: true })
+}
+
+/** Where the run's container sees the control folder. */
+export const CONTROL_DIR = '/control'
+
+/** How long a PDS may take to report healthy after it starts again. */
+const START_SECONDS = 300
+
+/**
+ * Carries out an operator request on one of the network's PDSes. A restart stops the PDS, giving it 30 s to shut down,
+ * and starts it again. A backup:
+ *
+ * 1. empties the backup folder, the service's volume at /ditto-backup
+ * 2. runs the `ditto.backup` command inside the running PDS, when its labels name one
+ * 3. stops the PDS
+ * 4. without a `ditto.backup` command, copies the data directory, `ditto.data`, to the backup folder
+ * 5. empties the data directory
+ * 6. runs the `ditto.restore` command, or copies the backup folder back into the data directory
+ * 7. starts the PDS, and restarts any service sharing its network
+ *
+ * Steps 4 to 6 run in a container of the PDS's own image, with its volumes and settings.
+ */
+export async function operateOn(net: Network, req: OperatorRequest): Promise<OperatorAnswer> {
+  const steps: string[] = []
+  const step = async (what: string, args: string[]) => {
+    const started = Date.now()
+    const res = await compose(net, args)
+    steps.push(`${what} (${((Date.now() - started) / 1000).toFixed(1)} s)`)
+    if (res.code !== 0) throw new Error(`${what}: ${(res.err || res.out).trim().split('\n').slice(-20).join('\n')}`)
+  }
+  const inImage = (cmd: string) => ['run', '--rm', '--no-deps', '-T', '--entrypoint', 'sh', req.service, '-c', cmd]
+  const labels = await serviceLabels(net, req.service)
+  try {
+    if (req.action === 'restart') {
+      await step('Stopped the PDS', ['stop', '-t', '30', req.service])
+    } else {
+      const data = labels['ditto.data']
+      if (!data) throw new Error(`The ${req.service} service has no ditto.data label naming its data directory.`)
+      await step('Emptied the backup folder', ['exec', '-T', req.service, 'sh', '-c', 'find /ditto-backup -mindepth 1 -delete'])
+      if (labels['ditto.backup']) await step(`Backed up with ${labels['ditto.backup']}`, ['exec', '-T', req.service, 'sh', '-c', labels['ditto.backup']])
+      await step('Stopped the PDS', ['stop', '-t', '30', req.service])
+      if (!labels['ditto.backup']) await step(`Copied ${data} to the backup folder`, inImage(`cp -a ${data}/. /ditto-backup/`))
+      await step(`Emptied ${data}`, inImage(`find ${data} -mindepth 1 -delete`))
+      const restore = labels['ditto.restore']
+      await step(restore ? `Restored with ${restore}` : `Copied the backup folder to ${data}`, inImage(restore ?? `cp -a /ditto-backup/. ${data}/`))
+    }
+    await step('Started the PDS', ['start', req.service])
+    // A service sharing the PDS's network, such as a mail relay on its localhost, stays in the network the stopped
+    // container had, so it is restarted to join the new one.
+    for (const sidecar of await sharingNetwork(net, req.service)) await step(`Restarted ${sidecar}`, ['restart', sidecar])
+    await waitHealthy(net, req.service)
+    steps.push('The PDS reported healthy')
+    return { ok: true, steps }
+  } catch (err) {
+    return { ok: false, error: (err as Error).message, steps }
+  }
+}
+
+/** The services whose network_mode is `service:<service>`, which lose their network when that service stops. */
+async function sharingNetwork(net: Network, service: string): Promise<string[]> {
+  const res = await compose(net, ['config', '--format', 'json'])
+  if (res.code !== 0) throw new Error(`Reading the compose config: ${res.err}`)
+  const services = (JSON.parse(res.out) as { services: Record<string, { network_mode?: string }> }).services
+  return Object.entries(services)
+    .filter(([, s]) => s.network_mode === `service:${service}`)
+    .map(([name]) => name)
+}
+
+/** Waits for a service's health check to pass after it starts. */
+async function waitHealthy(net: Network, service: string) {
+  const id = await containerId(net, service)
+  const deadline = Date.now() + START_SECONDS * 1000
+  for (;;) {
+    const res = await docker(['inspect', '-f', '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}', id])
+    const [state, health] = new TextDecoder().decode(res.out).trim().split(' ')
+    if (health === 'healthy' || (state === 'running' && !health)) return
+    if (state === 'exited' || state === 'dead') {
+      const log = await docker(['logs', '--tail', '30', id])
+      throw new Error(`The ${service} service stopped while starting:\n${new TextDecoder().decode(log.out)}${log.err}`)
+    }
+    if (Date.now() > deadline) throw new Error(`The ${service} service did not report healthy within ${START_SECONDS} s.`)
+    await Bun.sleep(500)
+  }
 }

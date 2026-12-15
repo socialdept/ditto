@@ -2,6 +2,13 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.14
+
+### Added
+- **Restart and backup scenarios.** `persistence.restart` and `persistence.backup` check that accounts, repos, blobs, takedowns, invite codes, sessions, emailed codes and the firehose's seq survive a restart, and a backup with the data emptied and the backup restored. `ditto ci` carries out each action on the host, through a folder mounted at `/control` in the run's container. Scenarios ask for one with `t.operate('restart')` or `t.operate('backup')` and `needs: ['restart']` or `['backup']`.
+- **Backup labels for candidates.** `ditto.data` names the data directory, and the optional `ditto.backup` and `ditto.restore` let a PDS back up and restore with its own commands. The PDS data directories in `ditto ci` are now volumes, so they survive a restart.
+- **A snapshot command.** `ditto snapshot <url> <accounts.json> --admin-password <password>` prints what a PDS holds for some accounts as JSON, to compare two PDSes or one PDS before and after a change.
+
 ## Version 0.2.13
 
 ### Added

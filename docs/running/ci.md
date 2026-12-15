@@ -19,6 +19,9 @@ The candidate is a built-in name (`cocoon` or `bluesky`) or the path of a compos
 | `ditto.implementation` | `bluesky` gives the candidate ditto's known results and sign-in steps for the Bluesky PDS. Optional. |
 | `ditto.clock` | The file the candidate reads its clock offset from, under `/clock`, such as `/clock/candidate`. Mount the `clock` volume at `/clock`. The image can carry the label itself, so only builds that can move their clock claim one. Without it, the scenarios that move a clock are skipped. See [Moving the clock](#moving-the-clock). |
 | `ditto.services` | The run services the candidate is set up with, separated by spaces: `tls` when it trusts the run's CA, `relay`, `ozone`, `reports` or `appview` when its settings point at that service, `ratelimits` when it enforces the reference's rate limits, and `dns` when it looks names up on the run's DNS server. Scenarios that need one are skipped on a candidate without it. See [Run services and https](#run-services-and-https). |
+| `ditto.data` | The candidate's data directory, such as `/data`, on the `candidate-data` volume. With it, the backup scenarios run. See [Restarts and backups](#restarts-and-backups). |
+| `ditto.backup` | A command run inside the running candidate that writes a backup into `/ditto-backup`, the `candidate-backup` volume. Optional. Without it, ditto copies the data directory with the candidate stopped. |
+| `ditto.restore` | A command run with the candidate stopped, in a container of its image with its volumes and settings, that restores `/ditto-backup` into the empty data directory. Optional, used with `ditto.backup`. |
 
 The candidate gets the admin password from `DITTO_ADMIN_PASSWORD`, the PLC directory at `http://plc:2582` and SMTP at `mailpit:1025`. Everything speaks plain HTTP by container name, except the run services below.
 
@@ -70,6 +73,22 @@ Scenarios marked `needs: ['clock']`, such as the token and session lifetimes in 
 The Bluesky PDS runs with libfaketime added, from [`ci/bluesky-clock.Dockerfile`](../../ci/bluesky-clock.Dockerfile), for the candidate and the PDS compared with. libfaketime works on a process that reads the time through the C library. A Go binary reads the clock directly, so a Go PDS has to read the offset file itself, ideally behind a setting it only honors in development. Reading it on a timer works when the timer is shorter than 100 ms.
 
 An image without a `.ditto.yml` of its own can get one from the candidate file, as a compose config mounted into the container with `ditto.expectations` naming it. `cocoon.yml` does this for upstream Cocoon, only while its default image runs (`DITTO_DEFAULT_IMAGE` is set then), so a fork's build passed with `--image` is read from its own file.
+
+## Restarts and backups
+
+The `persistence.restart` and `persistence.backup` suites check that a PDS keeps what it stored when an operator restarts it, or backs it up and restores the backup. The run's container has no Docker, so it asks `ditto ci` to act on the PDS through a folder both can see, mounted at `/control` (see [`src/operator.ts`](../../src/operator.ts)). Both run for the candidate and, with `--compare bluesky`, for the PDS compared with.
+
+A restart stops the PDS, giving it 30 s to shut down, starts it again, restarts any service sharing its network, and waits for its health check. A backup:
+
+1. empties `/ditto-backup`
+2. runs the `ditto.backup` command inside the running PDS, when the candidate names one
+3. stops the PDS
+4. without a `ditto.backup` command, copies the `ditto.data` directory to `/ditto-backup`
+5. empties the data directory
+6. runs the `ditto.restore` command, or copies `/ditto-backup` back into the data directory
+7. starts the PDS, restarts any service sharing its network (`network_mode: service:candidate`, like the mail relay in `cocoon.yml`) and waits for its health check
+
+So the data directory has to hold everything the PDS needs, its keys included, and a PDS that makes new keys when they are missing has to keep the ones it finds. Mount the `candidate-data` volume at the data directory and `candidate-backup` at `/ditto-backup`, as [`ci/candidates/cocoon.yml`](../../ci/candidates/cocoon.yml) does. A candidate without a `ditto.data` label skips the backup suite.
 
 ## Options
 

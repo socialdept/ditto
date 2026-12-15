@@ -103,8 +103,9 @@ services:
     profiles: [compare]
     hostname: ref.ditto.test
     networks: { default: { aliases: [ref.ditto.test] } }
-    tmpfs: [/data]
-    volumes: ['clock:/clock', '${DITTO_TLS_DIR:?}/ca:/ditto-tls:ro']
+    # Its data directory, which the persistence scenarios back up and restore through /ditto-backup.
+    labels: { ditto.data: /data }
+    volumes: ['ref-data:/data', 'ref-backup:/ditto-backup', 'clock:/clock', '${DITTO_TLS_DIR:?}/ca:/ditto-tls:ro']
     environment:
       <<: *pds-env
       FAKETIME_TIMESTAMP_FILE: /clock/ref
@@ -145,3 +146,9 @@ networks:
 volumes:
   # Clock offsets ditto writes for the PDSes that can move their time, one file each. See ci/bluesky-clock.Dockerfile.
   clock: {}
+  # The data directories of ref and the candidate, volumes so they outlast a restart, and the folders their backups go
+  # to (src/ci.ts operateOn). The partner keeps its data on tmpfs, since it is never restarted.
+  ref-data: {}
+  ref-backup: {}
+  candidate-data: {}
+  candidate-backup: {}
