@@ -2,6 +2,7 @@ import { REFERENCE_SIGN_IN, type SignInDef } from './sign-in.ts'
 import { dirname, resolve } from 'node:path'
 import { loadExpectations, type ExpectationSet } from './expectations.ts'
 import { MAIL_KINDS, type MailKind } from './mail.ts'
+import type { Operator } from './operator.ts'
 
 // A target is one running PDS. A targets file names them, and may name one to compare the others with and one to be the
 // partner for scenarios that need a second PDS.
@@ -49,6 +50,11 @@ export type Target = {
   clock?: string
   /** Seconds the target's clock has been moved forward in this run. */
   clockOffset?: number
+  /**
+   * How ditto restarts the PDS, or backs it up and restores it, for the persistence scenarios (src/operator.ts). ditto ci
+   * sets it for the PDSes it starts. Without one, those scenarios are skipped.
+   */
+  operator?: Operator
   /** Path to the target's .ditto.yml, relative to the targets file. */
   expectations?: string
   /** The parsed expectations, filled in when the targets are loaded. */

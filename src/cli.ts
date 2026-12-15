@@ -7,7 +7,9 @@ import { mkdir, rm } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { atmosTargets } from './atmos.ts'
-import { COMPARABLE, candidateFile, down, logs, targets as ciTargets, up, type Network } from './ci.ts'
+import { COMPARABLE, CONTROL_DIR, candidateFile, down, logs, operateOn, targets as ciTargets, up, type Network } from './ci.ts'
+import { serveOperator } from './operator.ts'
+import { snapshot, type SnapshotFixture } from './snapshot.ts'
 import { docker } from './docker.ts'
 import { baseline, loadExpectations, scenarioMatches, type Expectation } from './expectations.ts'
 import { junit } from './junit.ts'
@@ -30,6 +32,9 @@ Commands:
   ci <candidate>   Start a throwaway network with the candidate, run the scenarios on it, and remove it.
                    The candidate is a built-in name (cocoon) or a compose file. Needs only Docker
   list             List the scenarios and their ids
+  snapshot <url> <accounts.json>
+                   Print what a PDS holds for the accounts in the file, as JSON, to compare two PDSes or one PDS
+                   before and after a change. Needs --admin-password
 
 Options:
   --atmos <sandbox>              Take targets from an Atmosfera sandbox and run on its network
@@ -48,6 +53,9 @@ Options:
   --junit <file>                 Write JUnit XML for CI, one test case per scenario and target
   --timings                      Show response times per method and target
   --verbose                      Show notes, accepted differences and known failures as well
+
+snapshot options:
+  --admin-password <password>    The PDS's admin password, or DITTO_ADMIN_PASSWORD
 
 ci options:
   --image <image>                The candidate image to test, such as a fork's build
@@ -82,6 +90,7 @@ const { values, positionals } = parseArgs({
     services: { type: 'string', multiple: true },
     logs: { type: 'string' },
     keep: { type: 'boolean' },
+    'admin-password': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
 })
@@ -211,6 +220,8 @@ async function main(): Promise<number> {
     return command || values.help ? 0 : 1
   }
 
+  if (command === 'snapshot') return printSnapshot(positionals[1], positionals[2])
+
   const all = await allScenarios()
   const scenarios = selected(all)
   if (command === 'list') {
@@ -303,6 +314,18 @@ async function main(): Promise<number> {
   return failed(results, underTest, !!values['fail-on-differences']) ? 1 : 0
 }
 
+async function printSnapshot(url: string | undefined, accounts: string | undefined): Promise<number> {
+  const adminPassword = values['admin-password'] ?? process.env.DITTO_ADMIN_PASSWORD
+  if (!url || !accounts || !adminPassword) {
+    console.error('Usage: ditto snapshot <url> <accounts.json> --admin-password <password>')
+    return 1
+  }
+  const fixture = (await Bun.file(accounts).json()) as SnapshotFixture
+  const target = { name: 'snapshot', url: url.replace(/\/+$/, ''), handleDomain: '', adminPassword }
+  console.log(JSON.stringify(await snapshot(target, fixture), null, 2))
+  return 0
+}
+
 async function ci(arg: string | undefined): Promise<number> {
   if (!arg) {
     console.error('Name the candidate: a built-in name such as cocoon, or a compose file.')
@@ -314,11 +337,13 @@ async function ci(arg: string | undefined): Promise<number> {
     return 1
   }
   let net: Network | undefined
+  let stopOperator: (() => Promise<void>) | undefined
   // One teardown, however many ways the run ends: the run finishing, a signal, or the run container being removed.
   let finishing: Promise<number> | undefined
   const finish = (code: number) => (finishing ??= teardown(code))
   const teardown = async (code: number) => {
     if (!net) return code
+    await stopOperator?.()
     // The run's own container is on the network too, and the network cannot be removed while it is.
     await docker(['rm', '-f', `${net.project}-run`])
     if (code !== 0) {
@@ -344,7 +369,9 @@ async function ci(arg: string | undefined): Promise<number> {
     const targets = await ciTargets(net)
     addServices(targets, values.services ?? [])
     await attachExpectations(targets)
-    return await finish(await inNetwork(net.network, targets, `${net.project}-run`, [`${net.clockVolume}:/clock`]))
+    const network = net
+    stopOperator = serveOperator(network.controlDir, (req) => operateOn(network, req))
+    return await finish(await inNetwork(net.network, targets, `${net.project}-run`, [`${net.clockVolume}:/clock`, `${net.controlDir}:${CONTROL_DIR}`]))
   } catch (err) {
     net ??= (err as { network?: Network }).network
     console.error((err as Error).message)

@@ -20,8 +20,9 @@ services:
       # Trusts the run's CA, uses the stubs' AppView, moderation service and relay, and looks names up on the stubs' DNS
       # server.
       ditto.services: tls appview ozone reports dns relay
-    tmpfs: [/data]
-    volumes: ['clock:/clock', '${DITTO_TLS_DIR:?}/ca:/ditto-tls:ro']
+      # Its data directory, which the persistence scenarios back up and restore.
+      ditto.data: /data
+    volumes: ['candidate-data:/data', 'candidate-backup:/ditto-backup', 'clock:/clock', '${DITTO_TLS_DIR:?}/ca:/ditto-tls:ro']
     environment:
       LOG_LEVEL: warn
       PDS_PORT: '3000'

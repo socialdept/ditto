@@ -8,6 +8,7 @@ import { messages } from './mail.ts'
 import { readCar } from '@atproto/repo'
 import { Subscription, framesFor, type Frame } from './firehose.ts'
 import { Random } from './random.ts'
+import { operate, type OperatorAction } from './operator.ts'
 import { FirehoseVerifier } from './verify-firehose.ts'
 import { checkFrame, checkResponse, type LexiconProblem } from './lexicon.ts'
 import type { Target } from './targets.ts'
@@ -23,7 +24,7 @@ export const emailDomain = (target: string) => `${target}.ditto-mail.test`
 /** How long ditto waits after moving a clock. A PDS reading its clock file on a timer must read it at least this often. */
 export const CLOCK_SETTLE_MS = 100
 
-export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth' | 'stubs' | 'clock' | 'tls' | 'relay' | 'ozone' | 'reports' | 'appview' | 'dns' | 'ratelimits'
+export type Need = 'admin' | 'plc' | 'mail' | 'partner' | 'oauth' | 'stubs' | 'clock' | 'tls' | 'relay' | 'ozone' | 'reports' | 'appview' | 'dns' | 'ratelimits' | 'restart' | 'backup'
 
 export type Scenario = {
   /** Stable id used by .ditto.yml, the suite name plus a slug of the title unless given. */
@@ -259,6 +260,21 @@ export class Context {
     await Bun.write(file, `+${this.target.clockOffset}\n`)
     // A PDS that reads the file on a timer, rather than on every call, has this long to see the new offset.
     await Bun.sleep(CLOCK_SETTLE_MS)
+  }
+
+  // Operator actions
+
+  /**
+   * Restarts the PDS, or with 'backup', backs it up, empties its data and restores the backup, for scenarios with
+   * `needs: ['restart']` or `needs: ['backup']`, which run alone. Returns once the PDS answers its health check again.
+   * Open subscriptions end with the old process.
+   */
+  async operate(action: OperatorAction) {
+    const op = this.target.operator
+    if (!op) throw new Error(`${this.target.name} has no operator to ${action} it.`)
+    if (action === 'backup' && !op.backup) throw new Error(`${this.target.name} cannot be backed up.`)
+    const answer = await operate(op, this.target.url, action)
+    if (!answer.ok) throw new Error(`The ${action} of ${this.target.name} failed: ${answer.error}\n${answer.steps.join('\n')}`)
   }
 
   // Names
