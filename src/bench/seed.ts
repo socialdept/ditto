@@ -14,6 +14,19 @@ export type Account = AccountPlan & {
 export type Seeded = { accounts: Account[]; accountsMs: number; recordsMs: number; records: number; recorder: Recorder }
 
 const BATCH = 200
+const TRIES = 6
+
+/**
+ * A seeding call, tried again after a pause when the PDS fails it with a server error or no answer, as a client would
+ * do. Every failure still counts as an error in the results. A 4xx is not tried again.
+ */
+async function retrying(call: () => Promise<{ status: number; json?: any }>) {
+  for (let attempt = 1; ; attempt++) {
+    const res = await call()
+    if (res.status === 200 || (res.status >= 400 && res.status < 500) || attempt === TRIES) return res
+    await Bun.sleep(1000 * attempt)
+  }
+}
 const CREATED_AT = Date.UTC(2025, 0, 1)
 
 export async function seed(client: Client, handleDomain: string, size: Size, seedText: string, log: (line: string) => void): Promise<Seeded> {
@@ -24,7 +37,13 @@ export async function seed(client: Client, handleDomain: string, size: Size, see
   let started = performance.now()
   await pool(plans, 16, async (plan) => {
     const handle = `${plan.name}.${handleDomain}`
-    const res = await client.call('createAccount', 'POST', 'com.atproto.server.createAccount', { body: { handle, email: `${plan.name}@bench.ditto-mail.test`, password: `bench-${plan.name}` }, rec: recorder })
+    const password = `bench-${plan.name}`
+    let res = await retrying(() => client.call('createAccount', 'POST', 'com.atproto.server.createAccount', { body: { handle, email: `${plan.name}@bench.ditto-mail.test`, password }, rec: recorder }))
+    // A try that failed after the account was made leaves the handle taken, so sign in to it instead.
+    if (res.status === 400) {
+      const login = await client.call('createSession', 'POST', 'com.atproto.server.createSession', { body: { identifier: handle, password } })
+      if (login.status === 200) res = login
+    }
     if (res.status !== 200) throw new Error(`createAccount ${handle} answered ${res.status} ${res.json?.error ?? ''} ${res.json?.message ?? ''}`)
     accounts[plan.index] = { ...plan, session: { did: res.json.did, handle, accessJwt: res.json.accessJwt, refreshJwt: res.json.refreshJwt }, collections: new Uint8Array(plan.records) }
   })
@@ -39,14 +58,14 @@ export async function seed(client: Client, handleDomain: string, size: Size, see
   await pool(order, 16, async (account) => {
     const rand = new Random(`${seedText}:records:${account.index}`)
     for (let from = 0; from < account.records; from += BATCH) {
-      const writes = []
+      const writes: { $type: string; collection: string; rkey: string; value: unknown }[] = []
       for (let i = from; i < Math.min(account.records, from + BATCH); i++) {
         const collection = collectionAt(rand)
         account.collections[i] = MIX.findIndex((m) => m.collection === collection)
         const subject = accounts[rand.int(0, accounts.length - 1)]!.session.did
         writes.push({ $type: 'com.atproto.repo.applyWrites#create', collection, rkey: rkeyAt(account.index, i), value: recordFor(collection, rand, subject, new Date(CREATED_AT + i * 1000).toISOString()) })
       }
-      const res = await client.call(account.whale ? 'applyWrites (whale)' : 'applyWrites', 'POST', 'com.atproto.repo.applyWrites', { body: { repo: account.session.did, writes }, session: account.session, rec: recorder })
+      const res = await retrying(() => client.call(account.whale ? 'applyWrites (whale)' : 'applyWrites', 'POST', 'com.atproto.repo.applyWrites', { body: { repo: account.session.did, writes }, session: account.session, rec: recorder }))
       if (res.status !== 200) throw new Error(`applyWrites for ${account.session.handle} answered ${res.status} ${res.json?.error ?? ''} ${res.json?.message ?? ''}`)
       written += writes.length
       if (performance.now() - lastLog > 15_000) {
