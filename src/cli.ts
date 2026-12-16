@@ -76,7 +76,8 @@ bench options (and --image, --env, --keep, --seed, --concurrency and --json from
   --workload <name>              Only this workload: ${WORKLOADS.map((w) => w.name).join(', ')}. Repeatable
   --duration <seconds>           How long each workload runs (default 60)
   --cpus <n>                     CPUs for each PDS (default 4)
-  --memory <size>                Memory for each PDS (default 4g)`
+  --memory <size>                Memory for each PDS (default 4g)
+  --candidate-only               Leave out the Bluesky PDS, to compare against an earlier run with the same seed`
 
 const { values, positionals } = parseArgs({
   args: Bun.argv.slice(2),
@@ -110,6 +111,7 @@ const { values, positionals } = parseArgs({
     duration: { type: 'string' },
     cpus: { type: 'string' },
     memory: { type: 'string' },
+    'candidate-only': { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
 })
@@ -360,7 +362,7 @@ async function startBench(arg: string | undefined): Promise<number> {
     console.error('Name the candidate: a built-in name such as cocoon, or a compose file.')
     return 1
   }
-  return bench(root, candidateFile(arg), { ...benchOptions(), image: values.image, env: candidateEnv(values.env ?? []), cpus: values.cpus ?? '4', memory: values.memory ?? '4g', keep: !!values.keep, json: values.json && resolve(values.json) })
+  return bench(root, candidateFile(arg), { ...benchOptions(), image: values.image, env: candidateEnv(values.env ?? []), cpus: values.cpus ?? '4', memory: values.memory ?? '4g', keep: !!values.keep, candidateOnly: !!values['candidate-only'], json: values.json && resolve(values.json) })
 }
 
 /** The bench inside the network, started by ditto bench with the targets and options in the environment. */

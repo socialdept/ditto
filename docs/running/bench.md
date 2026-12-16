@@ -11,6 +11,9 @@ bun src/cli.ts bench cocoon --image ghcr.io/example/my-pds:dev --size S
 Both PDSes run with the same CPU and memory limits, 4 CPUs and 4 GB unless `--cpus` and `--memory` say otherwise. The
 Bluesky PDS is the plain release image ditto pins, without the clock ditto ci builds into it.
 
+Filling the Bluesky PDS takes the longest. Its results stay the same for the same size, seed and limits, so
+`--candidate-only` leaves it out, for comparing a new build against an earlier run.
+
 ## Sizes
 
 | Size | Accounts | Records | Largest accounts |

@@ -15,7 +15,7 @@ const BLUESKY_IMAGE = 'ghcr.io/bluesky-social/pds:0.4.600@sha256:56a265473c54e76
 const BUN_IMAGE = 'oven/bun:1.3.14-alpine'
 const HANDOFF = 'reports/.bench.json'
 
-export type HostOptions = BenchOptions & { image?: string; env: Record<string, string>; cpus: string; memory: string; keep: boolean; json?: string }
+export type HostOptions = BenchOptions & { image?: string; env: Record<string, string>; cpus: string; memory: string; keep: boolean; json?: string; /** Leave out the Bluesky PDS, to compare against an earlier run's results. */ candidateOnly?: boolean }
 
 /** A service's CPU time so far, in microseconds, and its memory, at a moment. */
 type Sample = { at: number; service: string; cpuUsec: number; memMB: number }
@@ -56,9 +56,9 @@ export async function bench(root: string, file: string, opts: HostOptions): Prom
     const limits = `    cpus: ${JSON.stringify(opts.cpus)}\n    mem_limit: ${JSON.stringify(opts.memory)}\n`
     const override = join(dir, 'bench.yml')
     await Bun.write(override, `services:\n  ref:\n    build: !reset null\n    image: ${BLUESKY_IMAGE}\n${limits}  candidate:\n${limits}`)
-    net = await up(file, opts.image, true, opts.env, [override])
+    net = await up(file, opts.image, !opts.candidateOnly, opts.env, [override])
     const file_ = await ciTargets(net)
-    const order = ['bluesky', ...file_.targets.filter((t) => t.name !== 'bluesky' && t.name !== file_.partner).map((t) => t.name)]
+    const order = [...(opts.candidateOnly ? [] : ['bluesky']), ...file_.targets.filter((t) => t.name !== 'bluesky' && t.name !== file_.partner).map((t) => t.name)]
     const chosen = order.map((n) => file_.targets.find((t) => t.name === n)).filter((t): t is Target => !!t).map(({ expectationSet: _, ...t }) => t)
     const network = net
     stopOperator = serveOperator(network.controlDir, (req) => operateOn(network, req))
