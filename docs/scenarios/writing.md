@@ -64,3 +64,17 @@ export default suite('server.sessions', [
 ## What to expect
 
 A check states what the spec, a lexicon or an RFC the spec relies on requires, and only that, because the checks are what judge a PDS. A status code the spec gives is a check. An error name is a check when the lexicon declares it. Anything an implementation chooses for itself, such as an undeclared error name or an optional field, is left to a comparison with `--compare`. Say in a comment which part of the spec a check comes from.
+
+## Record lexicons
+
+`suites/lexicons/reference.json` holds every record lexicon the reference PDS validates, and the lexicons they refer
+to, as the reference built them. `src/full-record.ts` builds a record of any of them with every field filled in. When
+`ci/compose.yml` moves to a new reference image, rewrite the file for the `@atproto/pds` version that image runs:
+
+```sh
+bun run lexicons --ref @atproto/pds@0.6.0
+```
+
+It reads the lexicons named in the reference's `packages/pds/lexicons.json` from the atproto repo at that tag and
+checks each one against the CID the file pins. `bun run lexicons --check` compares the committed file with a fresh
+fetch.
