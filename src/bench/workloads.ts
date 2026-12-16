@@ -10,6 +10,8 @@ import { collectionOf, type Account } from './seed.ts'
 
 export type WorkloadContext = {
   client: Client
+  /** The stubs' control API, for workloads that need the AppView stub. */
+  stubs?: string
   accounts: Account[]
   seed: string
   seconds: number
@@ -204,4 +206,60 @@ const firehose: Workload = {
   },
 }
 
-export const WORKLOADS: Workload[] = [writes, reads, sync, neighbors, firehose]
+/** An AppView answer of about the size a real one gives: a page of posts with their authors. */
+function feedPage(accounts: Account[], rand: Random, n: number) {
+  return Array.from({ length: n }, (_, i) => {
+    const a = rand.pick(accounts)
+    const rkey = rkeyAt(a.index, i)
+    return {
+      post: {
+        uri: `at://${a.session.did}/app.bsky.feed.post/${rkey}`,
+        cid: 'bafyreie5737gdxlw5i64vzichcalba3z2v5n6icifvx5xytvske7mr3hpm',
+        author: { did: a.session.did, handle: a.session.handle, displayName: `Bench ${a.index}`, avatar: `https://cdn.ditto.test/img/avatar/plain/${a.session.did}/bafkreih@jpeg`, labels: [], createdAt: '2025-01-01T00:00:00.000Z' },
+        record: { $type: 'app.bsky.feed.post', text: 'A post from the bench, long enough to look like the posts people write on an ordinary day.', createdAt: '2025-01-01T00:00:00.000Z', langs: ['en'] },
+        replyCount: rand.int(0, 40), repostCount: rand.int(0, 40), likeCount: rand.int(0, 400), quoteCount: rand.int(0, 5),
+        indexedAt: '2025-01-01T00:00:00.000Z', labels: [],
+      },
+    }
+  })
+}
+
+const appview: Workload = {
+  name: 'appview',
+  about: 'Signed-in app.bsky calls the PDS forwards to its AppView, as every screen of a client makes them: getTimeline 40%, getProfile 30%, listNotifications 20%, getPostThread 10%. The AppView is a stub that answers at once with pages of realistic size, so the time is the PDS\'s own.',
+  async run(ctx) {
+    if (!ctx.stubs) throw new Error('The appview workload needs the ci network\'s stubs, which this target does not name.')
+    const rand = new Random(`${ctx.seed}:appview`)
+    const a = ctx.accounts[0]!
+    const answers: Record<string, unknown> = {
+      'app.bsky.feed.getTimeline': { cursor: 'next', feed: feedPage(ctx.accounts, rand, 50) },
+      'app.bsky.actor.getProfile': { did: a.session.did, handle: a.session.handle, displayName: 'Bench', description: 'A bench account.', followersCount: 120, followsCount: 80, postsCount: 300, indexedAt: '2025-01-01T00:00:00.000Z', viewer: { muted: false, blockedBy: false }, labels: [] },
+      'app.bsky.notification.listNotifications': { cursor: 'next', notifications: feedPage(ctx.accounts, rand, 30).map((f) => ({ uri: f.post.uri, cid: f.post.cid, author: f.post.author, reason: 'like', record: { $type: 'app.bsky.feed.like', subject: { uri: f.post.uri, cid: f.post.cid }, createdAt: '2025-01-01T00:00:00.000Z' }, isRead: false, indexedAt: '2025-01-01T00:00:00.000Z', labels: [] })) },
+      'app.bsky.feed.getPostThread': { thread: { $type: 'app.bsky.feed.defs#threadViewPost', post: feedPage(ctx.accounts, rand, 1)[0]!.post, replies: feedPage(ctx.accounts, rand, 10).map((f) => ({ $type: 'app.bsky.feed.defs#threadViewPost', post: f.post, replies: [] })) } },
+    }
+    for (const [nsid, body] of Object.entries(answers)) {
+      const res = await fetch(`${ctx.stubs}/_stubs/appview/respond`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nsid, body, record: false }) })
+      if (!res.ok) throw new Error(`The AppView stub refused the answer for ${nsid}: ${res.status}.`)
+    }
+    // The PDS has to forward, not answer on its own: the stub's timeline is the only one with these 50 posts.
+    const check = await ctx.client.call('check', 'GET', 'app.bsky.feed.getTimeline', { query: { limit: 50 }, session: a.session })
+    if (check.json?.feed?.length !== 50 || check.json.feed[0]?.post?.uri !== (answers['app.bsky.feed.getTimeline'] as { feed: { post: { uri: string } }[] }).feed[0]!.post.uri) {
+      throw new Error(`getTimeline did not come from the AppView stub: ${check.status} ${JSON.stringify(check.json).slice(0, 200)}`)
+    }
+    const rec = new Recorder()
+    let n = 0
+    await forDuration(ctx.seconds, ctx.concurrency, async (loop) => {
+      const r = new Random(`${ctx.seed}:appview:${loop}:${n++}`)
+      const account = chooser(ctx, r)()
+      const did = account.session.did
+      const x = r.next()
+      if (x < 0.4) await ctx.client.call('getTimeline', 'GET', 'app.bsky.feed.getTimeline', { query: { limit: 50 }, session: account.session, rec })
+      else if (x < 0.7) await ctx.client.call('getProfile', 'GET', 'app.bsky.actor.getProfile', { query: { actor: did }, session: account.session, rec })
+      else if (x < 0.9) await ctx.client.call('listNotifications', 'GET', 'app.bsky.notification.listNotifications', { query: { limit: 30 }, session: account.session, rec })
+      else await ctx.client.call('getPostThread', 'GET', 'app.bsky.feed.getPostThread', { query: { uri: `at://${did}/app.bsky.feed.post/${rkeyAt(account.index, 0)}` }, session: account.session, rec })
+    })
+    return { recorder: rec.finish() }
+  },
+}
+
+export const WORKLOADS: Workload[] = [writes, reads, sync, neighbors, firehose, appview]

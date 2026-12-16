@@ -5,7 +5,8 @@
 // Control API, used by the harness:
 //   POST /_stubs                    { services } -> { id, did, url, signingKey }. A service endpoint of "{url}" becomes the
 //                                   stub's URL. signingKey is the hex secp256k1 key of the DID's #atproto method.
-//   PUT  /_stubs/:id/respond        { nsid, status?, body?, delayMs?, headers? } sets the answer to one method.
+//   PUT  /_stubs/:id/respond        { nsid, status?, body?, delayMs?, headers?, record? } sets the answer to one method.
+//                                   record: false leaves its calls out of /calls, for load that would fill memory.
 //   PUT  /_stubs/:id/files          { [path]: json } serves files under the stub's URL.
 //   GET  /_stubs/:id/calls          -> { calls } every XRPC call received, oldest first.
 //   GET  /_stubs/:id/info           -> { id, did, url, signingKey, labelKey?, httpsUrl? } for a stub, or for a run service by
@@ -32,7 +33,7 @@ import { serveDns, type TxtRecords } from './dns.ts'
 import { registerDid, type StubServices } from './plc.ts'
 import { StubRepo } from './repo.ts'
 
-type Answer = { status: number; body: unknown; delayMs: number; headers: Record<string, string> }
+type Answer = { status: number; body: unknown; delayMs: number; headers: Record<string, string>; record?: false }
 type Call = { nsid: string; method: string; query: Record<string, string>; headers: Record<string, string>; body: unknown; at: string }
 type Stub = { did: string; url: string; signingKey: string; labelKey?: string; key?: Secp256k1Keypair; repo?: StubRepo; doc?: unknown; answers: Map<string, Answer>; files: Map<string, unknown>; calls: Call[] }
 
@@ -82,8 +83,8 @@ async function control(req: Request, parts: string[]): Promise<Response> {
   if (!stub) return json({ error: 'NotFound', message: `No stub ${parts[0]}.` }, 404)
   if (parts[1] === 'info' && req.method === 'GET') return json(info(parts[0]!, stub))
   if (parts[1] === 'respond' && req.method === 'PUT') {
-    const { nsid, status = 200, body = {}, delayMs = 0, headers = {} } = (await req.json()) as { nsid: string } & Partial<Answer>
-    stub.answers.set(nsid, { status, body, delayMs, headers })
+    const { nsid, status = 200, body = {}, delayMs = 0, headers = {}, record } = (await req.json()) as { nsid: string } & Partial<Answer>
+    stub.answers.set(nsid, { status, body, delayMs, headers, ...(record === false ? { record } : {}) })
     return json({})
   }
   if (parts[1] === 'files' && req.method === 'PUT') {
@@ -127,9 +128,9 @@ async function serve(req: Request, stub: Stub): Promise<Response> {
   try {
     body = text ? JSON.parse(text) : undefined
   } catch {}
-  stub.calls.push({ nsid, method: req.method, query: Object.fromEntries(url.searchParams), headers: Object.fromEntries(req.headers), body, at: new Date().toISOString() })
-  if (nsid === 'com.atproto.sync.getRecord' && stub.repo && !stub.answers.has(nsid)) return syncRecord(stub, url.searchParams)
   const answer = stub.answers.get(nsid)
+  if (answer?.record !== false) stub.calls.push({ nsid, method: req.method, query: Object.fromEntries(url.searchParams), headers: Object.fromEntries(req.headers), body, at: new Date().toISOString() })
+  if (nsid === 'com.atproto.sync.getRecord' && stub.repo && !answer) return syncRecord(stub, url.searchParams)
   if (answer?.delayMs) await Bun.sleep(answer.delayMs)
   if (answer) return Response.json(answer.body, { status: answer.status, headers: answer.headers })
   if (stub.doc) return serviceDefault(stub, nsid, req, body)
