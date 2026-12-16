@@ -18,7 +18,7 @@ const HANDOFF = 'reports/.bench.json'
 export type HostOptions = BenchOptions & { image?: string; env: Record<string, string>; cpus: string; memory: string; keep: boolean; json?: string; /** Leave out the Bluesky PDS, to compare against an earlier run's results. */ candidateOnly?: boolean }
 
 /** A service's CPU time so far, in microseconds, and its memory, at a moment. */
-type Sample = { at: number; service: string; cpuUsec: number; memMB: number }
+type Sample = { at: number; service: string; cpuUsec: number; memMB: number; /** Memory the processes hold, without the page cache. */ anonMB: number }
 
 export async function bench(root: string, file: string, opts: HostOptions): Promise<number> {
   let net: Network | undefined
@@ -94,7 +94,7 @@ export async function bench(root: string, file: string, opts: HostOptions): Prom
 }
 
 /**
- * Samples each service's CPU time and memory from its cgroup every second until stopped. docker stats is not used, since
+ * Samples each service's CPU time and memory, with and without the page cache, from its cgroup every second until stopped. docker stats is not used, since
  * on Docker Desktop it reads above a container's CPU limit.
  */
 function sampleStats(net: Network, services: string[]): () => Promise<Sample[]> {
@@ -105,11 +105,12 @@ function sampleStats(net: Network, services: string[]): () => Promise<Sample[]> 
     while (!stopped) {
       await Promise.all(
         ids.map(async ([service, id]) => {
-          const res = await docker(['exec', id, 'cat', '/sys/fs/cgroup/cpu.stat', '/sys/fs/cgroup/memory.current'])
+          const res = await docker(['exec', id, 'cat', '/sys/fs/cgroup/cpu.stat', '/sys/fs/cgroup/memory.stat', '/sys/fs/cgroup/memory.current'])
           const text = new TextDecoder().decode(res.out)
           const usec = /usage_usec (\d+)/.exec(text)?.[1]
+          const anon = /^anon (\d+)$/m.exec(text)?.[1]
           const mem = text.trim().split('\n').pop()
-          if (usec && mem && /^\d+$/.test(mem)) samples.push({ at: Date.now(), service, cpuUsec: Number(usec), memMB: Number(mem) / 1048576 })
+          if (usec && anon && mem && /^\d+$/.test(mem)) samples.push({ at: Date.now(), service, cpuUsec: Number(usec), memMB: Number(mem) / 1048576, anonMB: Number(anon) / 1048576 })
         }),
       )
       await Bun.sleep(1000)
@@ -122,7 +123,7 @@ function sampleStats(net: Network, services: string[]): () => Promise<Sample[]> 
   }
 }
 
-type Usage = { cpuAvg: number; cpuMax: number; memAvgMB: number; memMaxMB: number }
+type Usage = { cpuAvg: number; cpuMax: number; memAvgMB: number; memMaxMB: number; anonMaxMB: number }
 
 /** CPU as a percentage of one core, from the CPU time used between samples, and memory, over a window. */
 function usage(samples: Sample[], service: string, from: number, to: number): Usage | undefined {
@@ -130,7 +131,7 @@ function usage(samples: Sample[], service: string, from: number, to: number): Us
   if (s.length < 2) return undefined
   const pct = (a: Sample, b: Sample) => ((b.cpuUsec - a.cpuUsec) / 1000 / (b.at - a.at)) * 100
   const steps = s.slice(1).map((b, i) => pct(s[i]!, b))
-  return { cpuAvg: Math.round(pct(s[0]!, s[s.length - 1]!)), cpuMax: Math.round(Math.max(...steps)), memAvgMB: Math.round(s.reduce((a, x) => a + x.memMB, 0) / s.length), memMaxMB: Math.round(Math.max(...s.map((x) => x.memMB))) }
+  return { cpuAvg: Math.round(pct(s[0]!, s[s.length - 1]!)), cpuMax: Math.round(Math.max(...steps)), memAvgMB: Math.round(s.reduce((a, x) => a + x.memMB, 0) / s.length), memMaxMB: Math.round(Math.max(...s.map((x) => x.memMB))), anonMaxMB: Math.round(Math.max(...s.map((x) => x.anonMB))) }
 }
 
 function attachStats(t: TargetResult, samples: Sample[]) {
@@ -158,6 +159,7 @@ export function markdown(r: Reported): string {
   row('Data at the end, MB', (t) => (t.dataKilobytes.end ? Math.round(t.dataKilobytes.end / 1024) : undefined))
   row('CPU while seeding, avg / max %', (t) => (t.seed.usage ? `${t.seed.usage.cpuAvg} / ${t.seed.usage.cpuMax}` : undefined))
   row('Memory while seeding, max MB', (t) => t.seed.usage?.memMaxMB)
+  row('Process memory while seeding, max MB', (t) => t.seed.usage?.anonMaxMB)
   const workloads = [...new Set(r.targets.flatMap((t) => t.workloads.map((w) => w.name)))]
   for (const w of workloads) {
     out.push('', `## ${w}`, '', `| Operation | ${names.map((n) => `${n} per s | ${n} p50 ms | ${n} p99 ms`).join(' | ')} |`, `| --- |${names.map(() => ' ---: | ---: | ---: |').join('')}`)
@@ -173,6 +175,7 @@ export function markdown(r: Reported): string {
       return u ? `${u.cpuAvg} / ${u.cpuMax} | | ` : ' | | '
     }).join(' | ')} |`)
     out.push(`| Memory max MB | ${r.targets.map((t) => `${t.workloads.find((x) => x.name === w)?.usage?.memMaxMB ?? ''} | | `).join(' | ')} |`)
+    out.push(`| Process memory max MB | ${r.targets.map((t) => `${t.workloads.find((x) => x.name === w)?.usage?.anonMaxMB ?? ''} | | `).join(' | ')} |`)
     for (const t of r.targets) {
       const notes = t.workloads.find((x) => x.name === w)?.notes
       if (notes) out.push('', `${t.target}: ${Object.entries(notes).map(([k, v]) => `${k} ${v}`).join(', ')}`)
