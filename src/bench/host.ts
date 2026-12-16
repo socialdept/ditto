@@ -177,6 +177,8 @@ export function markdown(r: Reported): string {
     out.push(`| Memory max MB | ${r.targets.map((t) => `${t.workloads.find((x) => x.name === w)?.usage?.memMaxMB ?? ''} | | `).join(' | ')} |`)
     out.push(`| Process memory max MB | ${r.targets.map((t) => `${t.workloads.find((x) => x.name === w)?.usage?.anonMaxMB ?? ''} | | `).join(' | ')} |`)
     for (const t of r.targets) {
+      const failed = t.workloads.find((x) => x.name === w)?.failed
+      if (failed) out.push('', `${t.target}: could not run. ${failed}`)
       const notes = t.workloads.find((x) => x.name === w)?.notes
       if (notes) out.push('', `${t.target}: ${Object.entries(notes).map(([k, v]) => `${k} ${v}`).join(', ')}`)
     }

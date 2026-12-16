@@ -244,7 +244,7 @@ const appview: Workload = {
     // The PDS has to forward, not answer on its own: the stub's timeline is the only one with these 50 posts.
     const check = await ctx.client.call('check', 'GET', 'app.bsky.feed.getTimeline', { query: { limit: 50 }, session: a.session })
     if (check.json?.feed?.length !== 50 || check.json.feed[0]?.post?.uri !== (answers['app.bsky.feed.getTimeline'] as { feed: { post: { uri: string } }[] }).feed[0]!.post.uri) {
-      throw new Error(`getTimeline did not come from the AppView stub: ${check.status} ${JSON.stringify(check.json).slice(0, 200)}`)
+      throw new Error(`getTimeline did not come from the AppView stub: ${check.status} ${check.error ?? String(JSON.stringify(check.json)).slice(0, 200)}`)
     }
     const rec = new Recorder()
     let n = 0

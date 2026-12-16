@@ -10,7 +10,7 @@ import { WORKLOADS } from './workloads.ts'
 
 export type BenchOptions = { size: string; workloads: string[]; seconds: number; concurrency: number; seed: string }
 
-export type WindowResult = { name: string; startedAt: number; endedAt: number; ops: OpSummary[]; notes?: Record<string, number | string> }
+export type WindowResult = { name: string; startedAt: number; endedAt: number; ops: OpSummary[]; notes?: Record<string, number | string>; /** Why the workload stopped, when it could not run. */ failed?: string }
 
 export type TargetResult = {
   target: string
@@ -53,9 +53,19 @@ export async function benchRun(targets: Target[], options: BenchOptions, log = c
     }
     for (const w of chosen) {
       log(`${target.name}: ${w.name} for ${options.seconds} s with ${options.concurrency} loops`)
-      const { recorder, notes } = await w.run({ client, stubs: target.stubs, accounts: seeded.accounts, seed: options.seed, seconds: options.seconds, concurrency: options.concurrency })
+      const started = Date.now()
+      let outcome: Awaited<ReturnType<typeof w.run>>
+      try {
+        outcome = await w.run({ client, stubs: target.stubs, accounts: seeded.accounts, seed: options.seed, seconds: options.seconds, concurrency: options.concurrency })
+      } catch (err) {
+        const failed = err instanceof Error ? err.message : String(err)
+        log(`  ${w.name} could not run: ${failed}`)
+        result.workloads.push({ name: w.name, startedAt: started, endedAt: Date.now(), ops: [], failed })
+        continue
+      }
+      const { recorder, notes } = outcome
       const ops = recorder.summary()
-      for (const o of ops) log(`  ${o.op.padEnd(40)} ${String(o.perSecond).padStart(8)}/s  p50 ${o.p50} ms  p99 ${o.p99} ms${o.errors ? `  ${o.errors} errors ${JSON.stringify(o.errorStatuses)}` : ''}`)
+      for (const o of ops) log(`  ${o.op.padEnd(40)} ${String(o.perSecond).padStart(8)}/s  p50 ${o.p50} ms  p99 ${o.p99} ms${o.errors ? `  ${o.errors} errors ${JSON.stringify(o.errorStatuses)}${o.firstError ? ` (${o.firstError})` : ''}` : ''}`)
       if (notes) log(`  ${Object.entries(notes).map(([k, v]) => `${k}: ${v}`).join(', ')}`)
       result.workloads.push({ name: w.name, startedAt: recorder.startedAt, endedAt: recorder.endedAt, ops, ...(notes ? { notes } : {}) })
     }
