@@ -9,6 +9,7 @@
         "@atproto/crypto": "^0.5.8",
         "@atproto/lex-cbor": "^0.1.11",
         "@atproto/lex-data": "^0.1.11",
+        "@atproto/lex-json": "^0.1.11",
         "@atproto/lexicon": "^0.7.23",
         "@atproto/repo": "^0.11.8",
         "@atproto/space": "^0.1.0",

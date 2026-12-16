@@ -2,6 +2,11 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.15
+
+### Added
+- **A record of every type the reference validates.** `lexicons.records` writes one record of each of the 38 types, with every field its lexicon defines filled in, so a PDS missing a lexicon a field refers to, such as `com.atproto.repo.strongRef` in a follow's `via`, is caught. The lexicons are the reference's own, written to `suites/lexicons/reference.json` by `bun run lexicons`, which checks each against the CID the reference pins.
+
 ## Version 0.2.14
 
 ### Added
