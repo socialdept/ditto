@@ -28,6 +28,8 @@ export type Network = {
   compare: boolean
   /** A compose file setting --env values on the candidate, when there are any. */
   override?: string
+  /** More compose files laid over the network, such as ditto bench's. */
+  extra?: string[]
   /** The run's CA and the stubs' certificate (src/tls.ts), mounted into the stubs and, the CA only, into each PDS. */
   tlsDir: string
   /** The folder operator requests go through (src/operator.ts), mounted at /control in the run's container. */
@@ -48,7 +50,7 @@ const secret = () => hex(crypto.getRandomValues(new Uint8Array(16)))
 const rotationKey = async () => hex(await (await Secp256k1Keypair.create({ exportable: true })).export())
 
 async function compose(net: Network, args: string[], quiet = true) {
-  const proc = Bun.spawn(['docker', 'compose', '-p', net.project, '-f', BASE, '-f', net.file, ...(net.override ? ['-f', net.override] : []), ...(net.compare ? ['--profile', 'compare'] : []), ...args], {
+  const proc = Bun.spawn(['docker', 'compose', '-p', net.project, '-f', BASE, '-f', net.file, ...(net.override ? ['-f', net.override] : []), ...(net.extra ?? []).flatMap((f) => ['-f', f]), ...(net.compare ? ['--profile', 'compare'] : []), ...args], {
     env: { ...process.env, ...net.env },
     stdout: quiet ? 'pipe' : 'inherit',
     stderr: quiet ? 'pipe' : 'inherit',
@@ -73,7 +75,7 @@ const BLUESKY_SERVICES = ['tls', 'appview', 'ozone', 'reports', 'dns', 'relay']
 export const COMPARABLE = ['bluesky']
 
 /** Starts the network and waits until every service is healthy. With compare, it adds a Bluesky PDS to compare with. */
-export async function up(file: string, image?: string, compare = false, candidateEnv: Record<string, string> = {}): Promise<Network> {
+export async function up(file: string, image?: string, compare = false, candidateEnv: Record<string, string> = {}, extra: string[] = []): Promise<Network> {
   const project = `ditto-ci-${secret().slice(0, 8)}`
   const tlsDir = await mkdtemp(join(tmpdir(), 'ditto-tls-'))
   const controlDir = await mkdtemp(join(tmpdir(), 'ditto-control-'))
@@ -93,7 +95,7 @@ export async function up(file: string, image?: string, compare = false, candidat
     // DITTO_DEFAULT_IMAGE tells a candidate file its own default image runs, for settings only that image needs.
     ...(image ? { DITTO_CANDIDATE_IMAGE: image } : { DITTO_DEFAULT_IMAGE: '1' }),
   }
-  const net: Network = { project, network: `${project}_default`, clockVolume: `${project}_clock`, file, env, compare, tlsDir, controlDir }
+  const net: Network = { project, network: `${project}_default`, clockVolume: `${project}_clock`, file, env, compare, tlsDir, controlDir, extra }
   if (Object.keys(candidateEnv).length) {
     // JSON strings are YAML strings, so values need no further quoting.
     net.override = join(await mkdtemp(join(tmpdir(), 'ditto-')), 'candidate-env.yml')
@@ -147,7 +149,7 @@ export async function targets(net: Network): Promise<TargetsFile> {
   }
 }
 
-async function containerId(net: Network, service: string): Promise<string> {
+export async function containerId(net: Network, service: string): Promise<string> {
   // -a, since a stopped container keeps its id and labels.
   const ps = await docker(['ps', '-aq', '--filter', `label=com.docker.compose.project=${net.project}`, '--filter', `label=com.docker.compose.service=${service}`, '--filter', 'label=com.docker.compose.oneoff=False'])
   const id = new TextDecoder().decode(ps.out).trim().split('\n')[0]
@@ -207,6 +209,13 @@ export async function operateOn(net: Network, req: OperatorRequest): Promise<Ope
   }
   const inImage = (cmd: string) => ['run', '--rm', '--no-deps', '-T', '--entrypoint', 'sh', req.service, '-c', cmd]
   const labels = await serviceLabels(net, req.service)
+  if (req.action === 'measure') {
+    const data = labels['ditto.data']
+    if (!data) return { ok: false, error: `The ${req.service} service has no ditto.data label naming its data directory.`, steps }
+    const res = await compose(net, ['exec', '-T', req.service, 'du', '-sk', data])
+    const kilobytes = Number(res.out.trim().split(/\s+/)[0])
+    return Number.isFinite(kilobytes) && res.code === 0 ? { ok: true, steps: [`Measured ${data}`], kilobytes } : { ok: false, error: res.err || res.out, steps }
+  }
   try {
     if (req.action === 'restart') {
       await step('Stopped the PDS', ['stop', '-t', '30', req.service])

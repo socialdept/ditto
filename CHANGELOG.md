@@ -5,6 +5,7 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 ## Version 0.2.15
 
 ### Added
+- **Benchmarks.** `ditto bench <candidate>` fills the candidate and a Bluesky PDS with the same accounts and records, from `tiny` to `L`, runs writes, reads, sync, firehose and large-account workloads against each one with the same CPU and memory limits, and reports throughput, latency, CPU, memory and disk side by side.
 - **A record of every type the reference validates.** `lexicons.records` writes one record of each of the 38 types, with every field its lexicon defines filled in, so a PDS missing a lexicon a field refers to, such as `com.atproto.repo.strongRef` in a follow's `via`, is caught. The lexicons are the reference's own, written to `suites/lexicons/reference.json` by `bun run lexicons`, which checks each against the CID the reference pins.
 - **Every OAuth scope type, alone and together.** The scope scenarios cover every permission and every check the reference PDS makes on them, from its own `@atproto/oauth-scopes` and `@atproto/pds` 0.7.1. `oauth.scopes` covers each `repo:`, `rpc:`, `blob:`, `account:` and `identity:` form, the methods no OAuth session may call, and invalid permissions. The new `oauth.transition` holds `atproto` alone and the transition scopes, `oauth.combinations` signs in for scopes the way apps ask for them together, and `oauth.space` covers `space:` permissions for permissioned spaces. The shared sign-in is in `src/scope-session.ts`.
 

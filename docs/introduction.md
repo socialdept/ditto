@@ -53,6 +53,6 @@ sad('createSession refuses a wrong password', async (t) => {
 Start with [Installation](getting-started/installation.md), then [How a run judges a PDS](getting-started/how-a-run-judges.md). The docs are grouped by area, and each group has an index of its own:
 
 - **[Getting started](getting-started/README.md)**: [Installation](getting-started/installation.md), [How a run judges a PDS](getting-started/how-a-run-judges.md)
-- **[Running ditto](running/README.md)**: [A throwaway network](running/ci.md), [PDSes you already run](running/targets.md), [An Atmosfera sandbox](running/atmosfera.md), [Options](running/options.md)
+- **[Running ditto](running/README.md)**: [A throwaway network](running/ci.md), [PDSes you already run](running/targets.md), [An Atmosfera sandbox](running/atmosfera.md), [Options](running/options.md), [Benchmarks](running/bench.md)
 - **[Known results](expectations/README.md)**: [The .ditto.yml file](expectations/ditto-yml.md), [Email codes](expectations/mail-codes.md), [OAuth sign-in](expectations/oauth-sign-in.md)
 - **[Scenarios](scenarios/README.md)**: [Suites](scenarios/suites.md), [Writing scenarios](scenarios/writing.md), [The partner PDS](scenarios/partner.md)
