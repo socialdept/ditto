@@ -72,7 +72,7 @@ to, as the reference built them. `src/full-record.ts` builds a record of any of 
 `ci/compose.yml` moves to a new reference image, rewrite the file for the `@atproto/pds` version that image runs:
 
 ```sh
-bun run lexicons --ref @atproto/pds@0.6.0
+bun run lexicons --ref @atproto/pds@0.7.1
 ```
 
 It reads the lexicons named in the reference's `packages/pds/lexicons.json` from the atproto repo at that tag and

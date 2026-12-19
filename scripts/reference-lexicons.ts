@@ -2,7 +2,7 @@
 // to, as the reference built them. The reference names its lexicons in packages/pds/lexicons.json, with where each one
 // comes from and its CID. This reads each from the atproto repo at the reference's tag and checks it hashes to that CID.
 //
-//   bun scripts/reference-lexicons.ts --ref @atproto/pds@0.6.0
+//   bun scripts/reference-lexicons.ts --ref @atproto/pds@0.7.1
 //   bun scripts/reference-lexicons.ts --check
 //
 // Without --ref it uses the tag already in reference.json. Use the @atproto/pds version of the image ci/compose.yml
@@ -73,7 +73,7 @@ function refsOf(v: unknown, self: string, out = new Set<string>()): Set<string> 
 async function main() {
   const existing = (await Bun.file(OUT).exists()) ? ((await Bun.file(OUT).json()) as { reference: string }) : undefined
   const ref = values.ref ?? existing?.reference
-  if (!ref) throw new Error('Give the reference tag with --ref, such as @atproto/pds@0.6.0.')
+  if (!ref) throw new Error('Give the reference tag with --ref, such as @atproto/pds@0.7.1.')
   const manifest = JSON.parse(await repoFile(ref, `${PDS_DIR}/lexicons.json`)) as { resolutions: Record<string, Resolution> }
   const res = manifest.resolutions
 

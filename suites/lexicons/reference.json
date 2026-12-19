@@ -1,5 +1,5 @@
 {
-  "reference": "@atproto/pds@0.6.0",
+  "reference": "@atproto/pds@0.7.1",
   "lexicons": {
     "app.bsky.actor.contentVisibilityDeclaration": {
       "id": "app.bsky.actor.contentVisibilityDeclaration",
