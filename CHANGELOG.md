@@ -7,6 +7,9 @@ All notable changes to ditto are documented in this file. Until 1.0, a minor ver
 ### Added
 - **A record of every type the reference validates.** `lexicons.records` writes one record of each of the 38 types, with every field its lexicon defines filled in, so a PDS missing a lexicon a field refers to, such as `com.atproto.repo.strongRef` in a follow's `via`, is caught. The lexicons are the reference's own, written to `suites/lexicons/reference.json` by `bun run lexicons`, which checks each against the CID the reference pins.
 
+### Changed
+- **The reference PDS is 0.4.7001** (`@atproto/pds` 0.7.1). It refuses a `$bytes` that is not base64 and a `$link` that is not a CID, so their known results are gone from the Bluesky candidate's file. Its `getAccountInfo` names the invite code an account signed up with only when invite codes are required, so that scenario checks the code only when it is there. The record lexicons in `suites/lexicons/reference.json` come from 0.7.1 and are the same as 0.6.0.
+
 ## Version 0.2.14
 
 ### Added

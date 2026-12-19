@@ -107,12 +107,13 @@ export default suite('admin.invites', [
   ),
 
   happy(
-    'getAccountInfo shows the code an account signed up with',
+    'getAccountInfo names no other code than the one an account signed up with',
     async (t) => {
       const res = t.ok(await t.procedure('com.atproto.server.createInviteCode', { auth: t.admin(), body: { useCount: 1 } }))
       const s = await t.createAccount('invitedby', { inviteCode: res.body.code })
       const info = t.ok(await t.query('com.atproto.admin.getAccountInfo', { auth: t.admin(), query: { did: s.did } }))
-      t.check(info.body.invitedBy?.code === res.body.code, `invitedBy is ${JSON.stringify(info.body.invitedBy)}.`)
+      // invitedBy is optional. The reference fills it in only when it requires invite codes, so it is checked when present.
+      if (info.body.invitedBy !== undefined) t.check(info.body.invitedBy?.code === res.body.code, `invitedBy is ${JSON.stringify(info.body.invitedBy)}.`)
     },
     admin,
   ),
