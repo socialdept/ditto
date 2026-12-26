@@ -7,6 +7,10 @@ import { mkdir, rm } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { atmosTargets } from './atmos.ts'
+import { bench } from './bench/host.ts'
+import { benchRun, type BenchOptions } from './bench/run.ts'
+import { SIZES } from './bench/plan.ts'
+import { WORKLOADS } from './bench/workloads.ts'
 import { COMPARABLE, CONTROL_DIR, candidateFile, down, logs, operateOn, targets as ciTargets, up, type Network } from './ci.ts'
 import { serveOperator } from './operator.ts'
 import { snapshot, type SnapshotFixture } from './snapshot.ts'
@@ -32,6 +36,9 @@ Commands:
   ci <candidate>   Start a throwaway network with the candidate, run the scenarios on it, and remove it.
                    The candidate is a built-in name (cocoon) or a compose file. Needs only Docker
   list             List the scenarios and their ids
+  bench <candidate>
+                   Start a throwaway network with the candidate and a Bluesky PDS, fill each with the same accounts
+                   and records, and time the same load on each. Needs only Docker
   snapshot <url> <accounts.json>
                    Print what a PDS holds for the accounts in the file, as JSON, to compare two PDSes or one PDS
                    before and after a change. Needs --admin-password
@@ -62,7 +69,15 @@ ci options:
   --env <key=value>              Sets an environment variable on the candidate, such as a fork's own setting. Repeatable
   --services <names>             Adds run services to the candidate's ditto.services, for a build set up with more. Repeatable
   --logs <file>                  Where a failed run writes every service's log (default reports/<project>.log)
-  --keep                         Leave the network running after the run, to look into it`
+  --keep                         Leave the network running after the run, to look into it
+
+bench options (and --image, --env, --keep, --seed, --concurrency and --json from above):
+  --size <name>                  ${Object.values(SIZES).map((z) => `${z.name} (${z.accounts.toLocaleString('en-US')} accounts, ${z.records.toLocaleString('en-US')} records)`).join(', ')}. Default tiny
+  --workload <name>              Only this workload: ${WORKLOADS.map((w) => w.name).join(', ')}. Repeatable
+  --duration <seconds>           How long each workload runs (default 60)
+  --cpus <n>                     CPUs for each PDS (default 4)
+  --memory <size>                Memory for each PDS (default 4g)
+  --candidate-only               Leave out the Bluesky PDS, to compare against an earlier run with the same seed`
 
 const { values, positionals } = parseArgs({
   args: Bun.argv.slice(2),
@@ -91,6 +106,12 @@ const { values, positionals } = parseArgs({
     logs: { type: 'string' },
     keep: { type: 'boolean' },
     'admin-password': { type: 'string' },
+    size: { type: 'string' },
+    workload: { type: 'string', multiple: true },
+    duration: { type: 'string' },
+    cpus: { type: 'string' },
+    memory: { type: 'string' },
+    'candidate-only': { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
 })
@@ -221,6 +242,8 @@ async function main(): Promise<number> {
   }
 
   if (command === 'snapshot') return printSnapshot(positionals[1], positionals[2])
+  if (command === 'bench') return startBench(positionals[1])
+  if (command === 'bench-run') return inBench()
 
   const all = await allScenarios()
   const scenarios = selected(all)
@@ -323,6 +346,31 @@ async function printSnapshot(url: string | undefined, accounts: string | undefin
   const fixture = (await Bun.file(accounts).json()) as SnapshotFixture
   const target = { name: 'snapshot', url: url.replace(/\/+$/, ''), handleDomain: '', adminPassword }
   console.log(JSON.stringify(await snapshot(target, fixture), null, 2))
+  return 0
+}
+
+function benchOptions(): BenchOptions {
+  const size = values.size ?? 'tiny'
+  if (!SIZES[size]) throw new Error(`--size takes ${Object.keys(SIZES).join(', ')}, got ${size}.`)
+  const unknown = (values.workload ?? []).filter((w) => !WORKLOADS.some((x) => x.name === w))
+  if (unknown.length) throw new Error(`--workload takes ${WORKLOADS.map((w) => w.name).join(', ')}, got ${unknown.join(', ')}.`)
+  return { size, workloads: values.workload ?? [], seconds: Number(values.duration ?? 60), concurrency: Number(values.concurrency ?? 32), seed: values.seed || newSeed() }
+}
+
+async function startBench(arg: string | undefined): Promise<number> {
+  if (!arg) {
+    console.error('Name the candidate: a built-in name such as cocoon, or a compose file.')
+    return 1
+  }
+  return bench(root, candidateFile(arg), { ...benchOptions(), image: values.image, env: candidateEnv(values.env ?? []), cpus: values.cpus ?? '4', memory: values.memory ?? '4g', keep: !!values.keep, candidateOnly: !!values['candidate-only'], json: values.json && resolve(values.json) })
+}
+
+/** The bench inside the network, started by ditto bench with the targets and options in the environment. */
+async function inBench(): Promise<number> {
+  const targets = (JSON.parse(process.env.DITTO_TARGETS ?? '{}') as TargetsFile).targets ?? []
+  const options = JSON.parse(process.env.DITTO_BENCH ?? '{}') as BenchOptions
+  const results = await benchRun(targets, options)
+  await Bun.write(join(root, 'reports/.bench.json'), JSON.stringify(results))
   return 0
 }
 

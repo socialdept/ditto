@@ -2,6 +2,11 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.16
+
+### Added
+- **Benchmarks.** `ditto bench <candidate>` fills the candidate and a Bluesky PDS with the same accounts and records, from `tiny` to `L`, runs writes, reads, sync, firehose, AppView forwarding and large-account workloads against each one with the same CPU and memory limits, and reports throughput, latency, CPU, memory and disk side by side.
+
 ## Version 0.2.15
 
 ### Added

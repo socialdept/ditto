@@ -1,11 +1,11 @@
-// Operator actions on a PDS: restarting it, and backing it up and restoring it. The run's container has no Docker, so
+// Operator actions on a PDS: restarting it, backing it up and restoring it, and measuring its data directory. The run's container has no Docker, so
 // it asks `ditto ci`, which started the network, through a folder both can see. The run writes a request file there,
 // ditto ci carries it out with docker compose and writes the answer beside it (src/ci.ts).
 
 import { readdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
-export type OperatorAction = 'restart' | 'backup'
+export type OperatorAction = 'restart' | 'backup' | 'measure'
 
 /** How ditto ci reaches a PDS for operator actions. */
 export type Operator = {
@@ -18,7 +18,7 @@ export type Operator = {
 }
 
 export type OperatorRequest = { id: string; service: string; action: OperatorAction }
-export type OperatorAnswer = { ok: boolean; error?: string; steps: string[] }
+export type OperatorAnswer = { ok: boolean; error?: string; steps: string[]; /** For measure, the size of the data directory. */ kilobytes?: number }
 
 /** How long an action may take, the PDS starting again included. */
 export const OPERATOR_TIMEOUT_MS = 600_000
