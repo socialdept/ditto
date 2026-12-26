@@ -11,7 +11,12 @@ import { serveOperator } from '../operator.ts'
 import type { Target } from '../targets.ts'
 import type { BenchOptions, BenchResults, TargetResult } from './run.ts'
 
-const BLUESKY_IMAGE = 'ghcr.io/bluesky-social/pds:0.4.600@sha256:56a265473c54e76aa69902f73a6ec6eb44d90b49a40526a725bcf69ec3e22f93'
+/** The Bluesky PDS image ditto ci pins for its partner, so the bench times the same release ditto checks against. */
+export async function blueskyImage(compose = join(import.meta.dir, '../../ci/compose.yml')): Promise<string> {
+  const image = (await Bun.file(compose).text()).match(/^\s*image:\s*(ghcr\.io\/bluesky-social\/pds:\S+)/m)?.[1]
+  if (!image) throw new Error(`No Bluesky PDS image in ${compose}`)
+  return image
+}
 const BUN_IMAGE = 'oven/bun:1.3.14-alpine'
 const HANDOFF = 'reports/.bench.json'
 
@@ -55,7 +60,7 @@ export async function bench(root: string, file: string, opts: HostOptions): Prom
     // Both PDSes get the same limits. YAML strings, so JSON quoting is enough.
     const limits = `    cpus: ${JSON.stringify(opts.cpus)}\n    mem_limit: ${JSON.stringify(opts.memory)}\n`
     const override = join(dir, 'bench.yml')
-    await Bun.write(override, `services:\n  ref:\n    build: !reset null\n    image: ${BLUESKY_IMAGE}\n${limits}  candidate:\n${limits}`)
+    await Bun.write(override, `services:\n  ref:\n    build: !reset null\n    image: ${await blueskyImage()}\n${limits}  candidate:\n${limits}`)
     net = await up(file, opts.image, !opts.candidateOnly, opts.env, [override])
     const file_ = await ciTargets(net)
     const order = [...(opts.candidateOnly ? [] : ['bluesky']), ...file_.targets.filter((t) => t.name !== 'bluesky' && t.name !== file_.partner).map((t) => t.name)]
