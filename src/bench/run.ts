@@ -7,10 +7,11 @@ import { Client, type OpSummary } from './measure.ts'
 import { SIZES } from './plan.ts'
 import { seed } from './seed.ts'
 import { WORKLOADS } from './workloads.ts'
+import { runPlan, type PacedPlan } from './paced.ts'
 
-export type BenchOptions = { size: string; workloads: string[]; seconds: number; concurrency: number; seed: string }
+export type BenchOptions = { size: string; workloads: string[]; seconds: number; concurrency: number; seed: string; /** A size of its own, in place of a named one. */ custom?: { accounts: number; records: number; whales: number[] }; /** A paced plan, run in place of the workloads. */ plan?: PacedPlan }
 
-export type WindowResult = { name: string; startedAt: number; endedAt: number; ops: OpSummary[]; notes?: Record<string, number | string>; /** Why the workload stopped, when it could not run. */ failed?: string }
+export type WindowResult = { name: string; startedAt: number; endedAt: number; ops: OpSummary[]; notes?: Record<string, number | string>; /** Why the workload stopped, when it could not run. */ failed?: string; skipped?: string }
 
 export type TargetResult = {
   target: string
@@ -23,8 +24,8 @@ export type TargetResult = {
 
 export type BenchResults = { options: BenchOptions; size: (typeof SIZES)[string]; startedAt: string; targets: TargetResult[] }
 
-export async function benchRun(targets: Target[], options: BenchOptions, log = console.log): Promise<BenchResults> {
-  const size = SIZES[options.size]
+export async function benchRun(targets: Target[], options: BenchOptions, log = console.log, save: (r: BenchResults) => Promise<void> = async () => {}): Promise<BenchResults> {
+  const size = options.custom ? { name: options.size, ...options.custom } : SIZES[options.size]
   if (!size) throw new Error(`No size named ${options.size}. Use ${Object.keys(SIZES).join(', ')}.`)
   const chosen = options.workloads.length ? WORKLOADS.filter((w) => options.workloads.includes(w.name)) : WORKLOADS
   const results: BenchResults = { options, size, startedAt: new Date().toISOString(), targets: [] }
@@ -51,6 +52,35 @@ export async function benchRun(targets: Target[], options: BenchOptions, log = c
       dataKilobytes: { seeded: await measure() },
       workloads: [],
     }
+    results.targets.push(result)
+    await save(results)
+    if (options.plan) {
+      const operator = target.operator
+      await runPlan(
+        {
+          client,
+          stubs: target.stubs,
+          handleDomain: target.handleDomain,
+          accounts: seeded.accounts,
+          seed: options.seed,
+          log,
+          setLimits: async (limits) => {
+            if (!operator) throw new Error(`${target.name} has no operator, so its limits cannot change.`)
+            const a = await operate(operator, target.url, 'limits', limits)
+            if (!a.ok) throw new Error(`Setting limits failed: ${a.error}`)
+            return a.steps
+          },
+        },
+        options.plan,
+        async (r) => {
+          result.workloads.push(r)
+          await save(results)
+        },
+      )
+      result.dataKilobytes.end = await measure()
+      await save(results)
+      continue
+    }
     for (const w of chosen) {
       log(`${target.name}: ${w.name} for ${options.seconds} s with ${options.concurrency} loops`)
       const started = Date.now()
@@ -70,7 +100,7 @@ export async function benchRun(targets: Target[], options: BenchOptions, log = c
       result.workloads.push({ name: w.name, startedAt: recorder.startedAt, endedAt: recorder.endedAt, ops, ...(notes ? { notes } : {}) })
     }
     result.dataKilobytes.end = await measure()
-    results.targets.push(result)
+    await save(results)
   }
   return results
 }

@@ -5,7 +5,7 @@
 import { readdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
-export type OperatorAction = 'restart' | 'backup' | 'measure'
+export type OperatorAction = 'restart' | 'backup' | 'measure' | 'limits'
 
 /** How ditto ci reaches a PDS for operator actions. */
 export type Operator = {
@@ -17,16 +17,16 @@ export type Operator = {
   backup: boolean
 }
 
-export type OperatorRequest = { id: string; service: string; action: OperatorAction }
+export type OperatorRequest = { id: string; service: string; action: OperatorAction; /** For limits, the CPUs and memory to set. */ limits?: { cpus: string; memory: string } }
 export type OperatorAnswer = { ok: boolean; error?: string; steps: string[]; /** For measure, the size of the data directory. */ kilobytes?: number }
 
 /** How long an action may take, the PDS starting again included. */
 export const OPERATOR_TIMEOUT_MS = 600_000
 
 /** Asks ditto ci to carry out an action and waits for its answer, then for the PDS to answer its health check. */
-export async function operate(op: Operator, url: string, action: OperatorAction): Promise<OperatorAnswer> {
+export async function operate(op: Operator, url: string, action: OperatorAction, limits?: { cpus: string; memory: string }): Promise<OperatorAnswer> {
   const id = `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`
-  const request: OperatorRequest = { id, service: op.service, action }
+  const request: OperatorRequest = { id, service: op.service, action, ...(limits ? { limits } : {}) }
   // Written under another name first, so ditto ci never reads half a file.
   await Bun.write(join(op.dir, `${id}.tmp`), JSON.stringify(request))
   await rename(join(op.dir, `${id}.tmp`), join(op.dir, `${id}.request.json`))

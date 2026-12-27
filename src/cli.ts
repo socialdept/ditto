@@ -6,6 +6,7 @@ import { Glob } from 'bun'
 import { mkdir, rm } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { readFileSync } from 'node:fs'
 import { atmosTargets } from './atmos.ts'
 import { bench } from './bench/host.ts'
 import { benchRun, type BenchOptions } from './bench/run.ts'
@@ -77,7 +78,9 @@ bench options (and --image, --env, --keep, --seed, --concurrency and --json from
   --duration <seconds>           How long each workload runs (default 60)
   --cpus <n>                     CPUs for each PDS (default 4)
   --memory <size>                Memory for each PDS (default 4g)
-  --candidate-only               Leave out the Bluesky PDS, to compare against an earlier run with the same seed`
+  --candidate-only               Leave out the Bluesky PDS, to compare against an earlier run with the same seed
+  --accounts <n>                 A size of its own: this many accounts, with --records and --whales (a comma list)
+  --plan <file>                  Run a paced plan (src/bench/paced.ts) after seeding, in place of the workloads`
 
 const { values, positionals } = parseArgs({
   args: Bun.argv.slice(2),
@@ -112,6 +115,10 @@ const { values, positionals } = parseArgs({
     cpus: { type: 'string' },
     memory: { type: 'string' },
     'candidate-only': { type: 'boolean' },
+    plan: { type: 'string' },
+    accounts: { type: 'string' },
+    records: { type: 'string' },
+    whales: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
 })
@@ -350,11 +357,12 @@ async function printSnapshot(url: string | undefined, accounts: string | undefin
 }
 
 function benchOptions(): BenchOptions {
-  const size = values.size ?? 'tiny'
-  if (!SIZES[size]) throw new Error(`--size takes ${Object.keys(SIZES).join(', ')}, got ${size}.`)
+  const size = values.size ?? (values.accounts ? 'custom' : 'tiny')
+  const custom = values.accounts ? { accounts: Number(values.accounts), records: Number(values.records ?? Number(values.accounts) * 100), whales: (values.whales ?? '').split(',').filter(Boolean).map(Number) } : undefined
+  if (!custom && !SIZES[size]) throw new Error(`--size takes ${Object.keys(SIZES).join(', ')}, got ${size}.`)
   const unknown = (values.workload ?? []).filter((w) => !WORKLOADS.some((x) => x.name === w))
   if (unknown.length) throw new Error(`--workload takes ${WORKLOADS.map((w) => w.name).join(', ')}, got ${unknown.join(', ')}.`)
-  return { size, workloads: values.workload ?? [], seconds: Number(values.duration ?? 60), concurrency: Number(values.concurrency ?? 32), seed: values.seed || newSeed() }
+  return { size, ...(custom ? { custom } : {}), ...(values.plan ? { plan: JSON.parse(readFileSync(values.plan, 'utf8')) } : {}), workloads: values.workload ?? [], seconds: Number(values.duration ?? 60), concurrency: Number(values.concurrency ?? 32), seed: values.seed || newSeed() }
 }
 
 async function startBench(arg: string | undefined): Promise<number> {
@@ -369,8 +377,9 @@ async function startBench(arg: string | undefined): Promise<number> {
 async function inBench(): Promise<number> {
   const targets = (JSON.parse(process.env.DITTO_TARGETS ?? '{}') as TargetsFile).targets ?? []
   const options = JSON.parse(process.env.DITTO_BENCH ?? '{}') as BenchOptions
-  const results = await benchRun(targets, options)
-  await Bun.write(join(root, 'reports/.bench.json'), JSON.stringify(results))
+  const save = (r: unknown) => Bun.write(join(root, 'reports/.bench.json'), JSON.stringify(r)).then(() => {})
+  const results = await benchRun(targets, options, console.log, save)
+  await save(results)
   return 0
 }
 

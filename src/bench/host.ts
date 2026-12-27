@@ -4,7 +4,7 @@
 
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { CONTROL_DIR, containerId, down, logs, operateOn, targets as ciTargets, up, type Network } from '../ci.ts'
 import { docker } from '../docker.ts'
 import { serveOperator } from '../operator.ts'
@@ -60,10 +60,13 @@ export async function bench(root: string, file: string, opts: HostOptions): Prom
     // Both PDSes get the same limits. YAML strings, so JSON quoting is enough.
     const limits = `    cpus: ${JSON.stringify(opts.cpus)}\n    mem_limit: ${JSON.stringify(opts.memory)}\n`
     const override = join(dir, 'bench.yml')
-    await Bun.write(override, `services:\n  ref:\n    build: !reset null\n    image: ${await blueskyImage()}\n${limits}  candidate:\n${limits}`)
+    // The Bluesky PDS as the candidate runs its plain release image too: the ci build adds libfaketime, which reads a
+    // file on every clock call and would be timed with it.
+    const plain = basename(file) === 'bluesky.yml' ? `    build: !reset null\n    image: ${opts.image ?? (await blueskyImage())}\n` : ''
+    await Bun.write(override, `services:\n  ref:\n    build: !reset null\n    image: ${await blueskyImage()}\n${limits}  candidate:\n${plain}${limits}`)
     net = await up(file, opts.image, !opts.candidateOnly, opts.env, [override])
     const file_ = await ciTargets(net)
-    const order = [...(opts.candidateOnly ? [] : ['bluesky']), ...file_.targets.filter((t) => t.name !== 'bluesky' && t.name !== file_.partner).map((t) => t.name)]
+    const order = [...(opts.candidateOnly ? [] : ['bluesky']), ...file_.targets.filter((t) => (opts.candidateOnly || t.name !== 'bluesky') && t.name !== file_.partner).map((t) => t.name)]
     const chosen = order.map((n) => file_.targets.find((t) => t.name === n)).filter((t): t is Target => !!t).map(({ expectationSet: _, ...t }) => t)
     const network = net
     stopOperator = serveOperator(network.controlDir, (req) => operateOn(network, req))
@@ -78,9 +81,15 @@ export async function bench(root: string, file: string, opts: HostOptions): Prom
     const code = await proc.exited
     const samples = (await stopStats()) ?? []
     stopStats = undefined
-    if (code !== 0) return await finish(code)
+    // A run that stopped partway still leaves what it finished, saved after every step.
+    const saved = Bun.file(join(root, HANDOFF))
+    if (code !== 0 && !(await saved.exists())) return await finish(code)
+    if (!chosen.length) {
+      console.error('No PDS was left to bench.')
+      return await finish(1)
+    }
 
-    const results = (await Bun.file(join(root, HANDOFF)).json()) as BenchResults
+    const results = (await saved.json()) as BenchResults
     await rm(join(root, HANDOFF), { force: true })
     const withStats = { ...results, cpus: opts.cpus, memory: opts.memory, image: opts.image, targets: results.targets.map((t) => attachStats(t, samples)) }
     const stamp = results.startedAt.replace(/[:.]/g, '-').slice(0, 19)
@@ -90,7 +99,7 @@ export async function bench(root: string, file: string, opts: HostOptions): Prom
     await Bun.write(mdPath, markdown(withStats))
     console.log(`\n${markdown(withStats)}`)
     console.log(`Results written to ${jsonPath} and ${mdPath}`)
-    return await finish(0)
+    return await finish(code)
   } catch (err) {
     net ??= (err as { network?: Network }).network
     console.error((err as Error).message)
@@ -184,6 +193,8 @@ export function markdown(r: Reported): string {
     for (const t of r.targets) {
       const failed = t.workloads.find((x) => x.name === w)?.failed
       if (failed) out.push('', `${t.target}: could not run. ${failed}`)
+      const skipped = t.workloads.find((x) => x.name === w)?.skipped
+      if (skipped) out.push('', `${t.target}: skipped, ${skipped}`)
       const notes = t.workloads.find((x) => x.name === w)?.notes
       if (notes) out.push('', `${t.target}: ${Object.entries(notes).map(([k, v]) => `${k} ${v}`).join(', ')}`)
     }

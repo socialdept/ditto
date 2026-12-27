@@ -58,7 +58,7 @@ async function populate(t: Context): Promise<SnapshotFixture & { writer: { did: 
 }
 
 /** The scenarios for one operator action. */
-export function persistenceScenarios(action: Exclude<OperatorAction, 'measure'>) {
+export function persistenceScenarios(action: Exclude<OperatorAction, 'measure' | 'limits'>) {
   const after = action === 'restart' ? 'a restart' : 'a backup and restore'
   return [
     happy(

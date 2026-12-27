@@ -216,6 +216,20 @@ export async function operateOn(net: Network, req: OperatorRequest): Promise<Ope
     const kilobytes = Number(res.out.trim().split(/\s+/)[0])
     return Number.isFinite(kilobytes) && res.code === 0 ? { ok: true, steps: [`Measured ${data}`], kilobytes } : { ok: false, error: res.err || res.out, steps }
   }
+  if (req.action === 'limits') {
+    if (!req.limits) return { ok: false, error: 'A limits request names no limits.', steps }
+    const id = await containerId(net, req.service)
+    const res = await docker(['update', '--cpus', req.limits.cpus, '--memory', req.limits.memory, '--memory-swap', req.limits.memory, id])
+    if (res.code !== 0) return { ok: false, error: new TextDecoder().decode(res.out) + res.err, steps }
+    steps.push(`Set ${req.limits.cpus} CPUs and ${req.limits.memory} of memory`)
+    const state = new TextDecoder().decode((await docker(['inspect', '-f', '{{.State.Status}} {{.State.OOMKilled}}', id])).out).trim()
+    if (!state.startsWith('running')) {
+      steps.push(`The PDS was ${state}, starting it again`)
+      await compose(net, ['start', req.service])
+      await waitHealthy(net, req.service)
+    }
+    return { ok: true, steps }
+  }
   try {
     if (req.action === 'restart') {
       await step('Stopped the PDS', ['stop', '-t', '30', req.service])
