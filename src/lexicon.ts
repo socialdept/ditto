@@ -40,6 +40,7 @@ export const AUTH_ERRORS = new Set([
   'ScopeMissingError',
   'InsufficientScope',
   'insufficient_scope',
+  'invalid_token',
 ])
 
 export type LexiconProblem = { kind: 'output' | 'error-name' | 'unknown-method'; detail: string }

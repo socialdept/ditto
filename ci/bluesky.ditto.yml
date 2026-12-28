@@ -35,3 +35,8 @@ expectations:
   - scenario: oauth.flow.an-access-token-lives-less-than-30-minutes
     status: fail
     reason: "Access tokens are issued with expires_in 3599, where the OAuth spec says they should live less than 30 minutes."
+  - scenario: oauth.space-session.two-refreshes-with-one-refresh-token-at-once-give-one-new-token
+    status: fail
+    reason: "The refresh that loses the race answers 500 server_error, where RFC 6749 section 5.2 names invalid_grant for a refresh token that is no longer valid."
+    match:
+      detail: "refresh with the same refresh token: expected 400 invalid_grant, got 500*"

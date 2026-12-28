@@ -1,7 +1,7 @@
 // Signing in with a chosen set of OAuth scopes, for the scope suites. The session's calls go out with its DPoP-bound
 // access token.
 
-import { OAuth, REDIRECT_URI, clientId } from './oauth.ts'
+import { OAuth, REDIRECT_URI, clientId, type Tokens } from './oauth.ts'
 import type { Context } from './scenario.ts'
 
 export const NOTE = 'com.example.ditto.note'
@@ -27,6 +27,6 @@ export async function granted(t: Context, name: string, scope: string) {
       body: { repo: account.did, collection, rkey: collection === POST ? undefined : rkey, record: collection === POST ? { $type: POST, text: rkey, createdAt: '2026-12-02T00:00:00.000Z' } : { $type: NOTE, body: rkey } },
     })
   const serviceAuth = (aud: string, lxm: string, label: string) => call('query', 'com.atproto.server.getServiceAuth', label, { query: { aud, lxm } })
-  return { account, client, call, write, serviceAuth }
+  return { account, client, call, write, serviceAuth, id, tokens: res.body as Tokens }
 }
 

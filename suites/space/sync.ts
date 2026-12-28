@@ -102,6 +102,31 @@ export default suite('space.sync', [
     }
   }),
 
+  happy(
+    "a credential from a space authority on another server reads a writer's repo here",
+    async (t) => {
+      // The authority is a stub DID, the way a space hosted by an app's own PDS looks to a writer's PDS. It signs the
+      // credential with its #atproto key, and the syncer reads the writer's records here with it.
+      const authority = await t.stub()
+      const writer = await t.createAccount('syforeign')
+      const space = `at:space/${authority.did}/${SPACE_TYPE}/self`
+      // Whether a writer may write to a space hosted elsewhere is left to the comparison, and the reads below go either way.
+      await t.procedure('com.atproto.space.createRecord', { label: 'createRecord in the space hosted elsewhere', auth: auth(writer), body: { space, repo: writer.did, collection: NOTE, rkey: 'one', record: { $type: NOTE, text: 'hello' } } })
+      const key = await P256Keypair.create()
+      const signer = await Secp256k1Keypair.import(authority.signingKey)
+      const cred = new SpaceCredential(await createSpaceCredential({ iss: authority.did as Did, sub: space as never, keyId: key.did() as Did, keypair: signer }), key)
+      t.ok(await listRecords(t, space, writer.did, await cred.headers(writer.did), "listRecords of the writer's repo with the authority's credential"))
+      const kem = await kemKey(t, writer.did)
+      t.check(!!kem, "The writer's PLC data has no atproto_kem key.")
+      for (const nsid of ['com.atproto.space.listRepoOps', 'com.atproto.space.getLatestCommit']) {
+        const mac = await macRequest(kem!, COMMIT_MAC_PROFILE)
+        const headers = { ...(await cred.headers(writer.did)), 'accept-signature': mac.header }
+        t.ok(await t.query(nsid, { label: `${nsid.split('.').pop()} of the writer's repo with the authority's credential`, headers, query: { space, repo: writer.did } }))
+      }
+    },
+    plcAndStubs,
+  ),
+
   happy('the credential scheme is accepted in any case', async (t) => {
     const { authority, reader, space } = await setup(t, 'sycase')
     const cred = await SpaceCredential.authorize(t, space, reader)
