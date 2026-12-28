@@ -7,44 +7,15 @@
 // set grant nothing, an rpc permission with inheritAud takes `aud` from the include: scope and is ignored without one,
 // and a set that cannot be resolved fails the authorization request.
 
-import { OAuth, REDIRECT_URI, clientId, random } from '../../src/oauth.ts'
+import { OAuth, REDIRECT_URI, clientId } from '../../src/oauth.ts'
+import { namespace, publish, repo, rpc } from '../../src/permission-set.ts'
 import { happy, sad, suite, type Context } from '../../src/scenario.ts'
 
 const needs = { needs: ['oauth' as const, 'stubs' as const, 'dns' as const] }
-const SCHEMA = 'com.atproto.lexicon.schema'
 const AUD = 'did:web:service.ditto.test#ditto_svc'
 const OTHER_AUD = 'did:web:other.ditto.test#ditto_svc'
 /** A collection outside every namespace the scenarios make. */
 const OUTSIDE = 'com.example.ditto.note'
-
-type Permission = Record<string, unknown>
-
-/** A namespace no other scenario uses, such as com.example.ditto.pabcdefgh, and the domain its authority is at. */
-function namespace() {
-  const label = `p${random(6).toLowerCase().replace(/[^a-z0-9]/g, '')}`.slice(0, 9)
-  return { group: `com.example.ditto.${label}`, authority: `${label}.ditto.example.com` }
-}
-
-/**
- * Publishes a permission set `<group>.authSet` with these permissions: a schema record in a stub's repo, and a
- * `_lexicon` TXT record naming the stub's DID. Without `dns`, the TXT record is left out.
- */
-async function publish(t: Context, permissions: (group: string) => Permission[], opts: { dns?: boolean } = {}) {
-  const { group, authority } = namespace()
-  const nsid = `${group}.authSet`
-  const host = await t.stub({ atproto_pds: { type: 'AtprotoPersonalDataServer', endpoint: '{url}' } })
-  await host.putRecord(SCHEMA, nsid, {
-    $type: SCHEMA,
-    lexicon: 1,
-    id: nsid,
-    defs: { main: { type: 'permission-set', title: 'ditto test set', detail: 'Permissions for a ditto scenario.', permissions: permissions(group) } },
-  })
-  if (opts.dns !== false) await t.txt(`_lexicon.${authority}`, [`did=${host.did}`])
-  return { group, nsid, host }
-}
-
-const repo = (...collection: string[]): Permission => ({ type: 'permission', resource: 'repo', collection })
-const rpc = (lxm: string[], extra: Permission = {}): Permission => ({ type: 'permission', resource: 'rpc', lxm, ...extra })
 
 /** Starts a sign-in with `atproto` and these scopes. The PAR call, its request_uri and what signing in gave back. */
 async function request(t: Context, name: string, scopes: string) {
