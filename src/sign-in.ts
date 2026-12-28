@@ -194,7 +194,7 @@ export async function signIn(def: SignInDef, input: SignInInput): Promise<URL> {
   const fill = (s: string, where: string) =>
     s.replace(VAR, (_, name: string, filter?: string) => {
       const v = lookup(name)
-      if (v === undefined) throw new Error(`${where}: {${name}} has no value here.`)
+      if (v === undefined) throw new Error(`${where}: {${name}} has no value here.${location ? ` The step before sent the browser to ${location.href}` : ''}`)
       return filter ? encodeURIComponent(v) : v
     })
   const deep = (v: unknown, where: string): unknown =>
