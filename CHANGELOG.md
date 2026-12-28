@@ -2,6 +2,17 @@
 
 All notable changes to ditto are documented in this file. Until 1.0, a minor version (0.2, 0.3) can break existing setups, and its entry says what to change.
 
+## Version 0.2.17
+
+### Added
+- **Spaces through OAuth sessions.** `oauth.space-session` signs in with permission sets that carry `space:` permissions and uses spaces the way a browser app does. It covers `authority: self` with `skey: self`, any authority with read and manage, collections taken from the space type's declaration and a declaration that does not resolve, and collections outside the set's group. It also sends 30 calls at once with one DPoP key, refreshes while calls are in flight, races two refreshes with one refresh token, shares a session between two tabs, gets a new nonce after a clock jump, signs in the way a chat app does with three permission sets, and trades a delegation token from the session for a space credential that syncs the space. `src/permission-set.ts` publishes the permission sets, for `oauth.include` too.
+- **A space credential from another server.** `space.sync` reads a writer's repo with a credential its space authority signed elsewhere, played by a stub DID.
+
+### Changed
+- `invalid_token` is a declared auth error, so the 401 for an old access token no longer shows as an undeclared error name.
+- A sign-in step that finds no value says where the step before sent the browser, which shows the `error=` an authorize page redirected with.
+- The Bluesky candidate's file records that the losing refresh of two at once answers 500 `server_error`, where RFC 6749 names `invalid_grant`.
+
 ## Version 0.2.16
 
 ### Added
