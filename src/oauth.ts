@@ -46,7 +46,8 @@ export type Tokens = { access_token: string; refresh_token?: string; token_type:
 export type Authorized = { code?: string; state?: string; iss?: string; error?: string }
 /** proof: send this exact proof, such as one already used. */
 type ProofOptions = { nonce?: string | false; iat?: number; jwk?: Jwk; key?: DpopKey; proof?: string }
-type Step = { label?: string; setup?: boolean; ignore?: string[] }
+/** quiet: leave the call out of the transcript, for calls sent at once that the scenario records in its own order. */
+type Step = { label?: string; setup?: boolean; ignore?: string[]; quiet?: boolean }
 
 /** The OAuth client for one target, holding its DPoP key and the nonces each server last gave. */
 export class OAuth {
@@ -76,6 +77,19 @@ export class OAuth {
     return c
   }
 
+  /**
+   * A second client on the same session, as another browser tab or a worker of the same app is: the same DPoP key and
+   * server metadata, and the nonces this one has seen so far.
+   */
+  share() {
+    const c = new OAuth(this.t, this.key)
+    c.issuer = this.issuer
+    c.resource = this.resource
+    c.headers = { ...this.headers }
+    c.nonces = new Map(this.nonces)
+    return c
+  }
+
   /** A form POST to an authorization server endpoint, with a DPoP proof, answering a nonce challenge once. */
   async post(path: string, form: Record<string, string>, step: Step = {}, proof: ProofOptions = {}): Promise<Call> {
     const send = async () => {
@@ -88,7 +102,7 @@ export class OAuth {
     }
     let res = await send()
     if (res.status === 400 && res.body?.error === 'use_dpop_nonce' && proof.nonce === undefined) res = await send()
-    this.t.keep(res)
+    if (!step.quiet) this.t.keep(res)
     return res
   }
 
@@ -105,7 +119,7 @@ export class OAuth {
     }
     let res = await send()
     if (res.status === 401 && /use_dpop_nonce/.test(res.headers['www-authenticate'] ?? '') && proof.nonce === undefined) res = await send()
-    this.t.keep(res)
+    if (!opts.quiet) this.t.keep(res)
     return res
   }
 
